@@ -1,14 +1,15 @@
-# -*- coding: utf-8 -*-
+# ruff: noqa: N999
 """
 Created on Fri Nov 19 11:16:30 2021
 BNAF
 """
 
-import torch
-import torch.nn as nn
-import torch.nn.functional as F
-import torch.distributions as D
 import math
+
+import torch
+import torch.distributions as D
+import torch.nn.functional as F
+from torch import nn
 
 
 # --------------------
@@ -110,9 +111,7 @@ class MaskedLinear(nn.Module):
         return out, sum_logdets
 
     def extra_repr(self):
-        return "in_features={}, out_features={}, bias={}".format(
-            self.in_features, self.out_features, self.bias is not None
-        )
+        return f"in_features={self.in_features}, out_features={self.out_features}, bias={self.bias is not None}"
 
 
 class Tanh(nn.Module):

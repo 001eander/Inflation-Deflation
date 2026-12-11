@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """
 Created on Tue Jan 11 16:46:49 2022
 Simulating Sigma bounds:
@@ -7,14 +6,13 @@ Simulating Sigma bounds:
 @author: horvat
 """
 
-import sys
+import argparse
 import os
-import numpy as np
 from pathlib import Path
 
-from datasets import load_simulator
+import numpy as np
 
-import argparse
+from datasets import load_simulator
 
 parser = argparse.ArgumentParser()
 parser.add_argument(
@@ -66,8 +64,6 @@ def calculate_nearest_neighbor(X, n_):
 
     return np.mean(dist_min)
 
-
-import pdb
 
 count_mani = -1
 for manifold in manifolds:

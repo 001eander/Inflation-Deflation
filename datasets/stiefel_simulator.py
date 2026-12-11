@@ -1,13 +1,13 @@
 #! /usr/bin/env python
 
 
-import numpy as np
-from scipy.stats import norm
 import logging
+
+import numpy as np
+from scipy.special import i0
+
 from .base import BaseSimulator
 from .utils import NumpyDataset
-from scipy.special import i0
-import torch
 
 logger = logging.getLogger(__name__)
 
@@ -126,6 +126,7 @@ class StiefelSimulator(BaseSimulator):
         sign = 1  # (-1)**np.random.binomial(size=len(theta), n=1, p= 0.5)
         x = np.stack([x1, x2, -sign * x2, sign * x1], axis=1)
         if mode == "train":
+            params = np.ones(x.shape[0])
             x = NumpyDataset(x, params)
         return x
 

@@ -1,15 +1,32 @@
+# ruff: noqa: N999
 import logging
 
-from .base import IntractableLikelihoodError, DatasetNotAvailableError
-from .sphere_simulator import SphereSimulator
-from .torus_simulator import TorusSimulator
+from .base import DatasetNotAvailableError, IntractableLikelihoodError
 from .hyperboloid_simulator import HyperboloidSimulator
-from .thin_spiral_simulator import ThinSpiralSimulator
-from .swiss_roll_simulator import SwissRollSimulator
-from .von_Mises_on_circle import VonMisesSimulator
+from .sphere_simulator import SphereSimulator
 from .spheroid_simulator import SpheRoidSimulator
 from .stiefel_simulator import StiefelSimulator
+from .swiss_roll_simulator import SwissRollSimulator
+from .thin_spiral_simulator import ThinSpiralSimulator
+from .torus_simulator import TorusSimulator
 from .utils import NumpyDataset
+from .von_Mises_on_circle import VonMisesSimulator
+
+__all__ = [
+    "SIMULATORS",
+    "DatasetNotAvailableError",
+    "HyperboloidSimulator",
+    "IntractableLikelihoodError",
+    "NumpyDataset",
+    "SpheRoidSimulator",
+    "SphereSimulator",
+    "StiefelSimulator",
+    "SwissRollSimulator",
+    "ThinSpiralSimulator",
+    "TorusSimulator",
+    "VonMisesSimulator",
+    "load_simulator",
+]
 
 logger = logging.getLogger(__name__)
 
@@ -66,7 +83,7 @@ def load_simulator(args):
             latent_distribution=args.latent_distribution, noise_type=args.noise_type
         )
     else:
-        raise ValueError("Unknown dataset {}".format(args.dataset))
+        raise ValueError(f"Unknown dataset {args.dataset}")
 
     args.datadim = simulator.data_dim()
     return simulator

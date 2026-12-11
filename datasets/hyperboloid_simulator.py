@@ -1,14 +1,15 @@
 #! /usr/bin/env python
 # torus: https://en.wikipedia.org/wiki/Torus
 
-import numpy as np
-from scipy.stats import norm
 import logging
-from .base import BaseSimulator
-from .utils import NumpyDataset
+
+import numpy as np
 
 # from .utils import _cartesian_to_spherical
 from scipy.special import i0
+
+from .base import BaseSimulator
+from .utils import NumpyDataset
 
 logger = logging.getLogger(__name__)
 
@@ -124,7 +125,7 @@ class HyperboloidSimulator(BaseSimulator):
             theta = np.random.vonmises(v, kappa, n) + np.pi
 
         elif self._latent_distribution == "unimodal":
-            kappa, mu1, mu2 = 6, np.pi / 2, np.pi
+            kappa, _mu1, _mu2 = 6, np.pi / 2, np.pi
             theta = (
                 np.random.vonmises(0, 0, n) + np.pi
             )  # (np.random.vonmises(0,0,n_samples)+np.pi) #/2 #(2*np.pi)
@@ -173,7 +174,7 @@ class HyperboloidSimulator(BaseSimulator):
             probs_theta = (
                 0.5
                 * (
-                    np.exp(kappa * np.cos((theta - mu11)))
+                    np.exp(kappa * np.cos(theta - mu11))
                     + np.exp(kappa * np.cos(theta - mu12))
                 )
                 * (1 / (2 * np.pi * i0(kappa)))
@@ -187,14 +188,13 @@ class HyperboloidSimulator(BaseSimulator):
             kappa = 6
             probs_theta = (
                 1
-                * (np.exp(kappa * np.cos((theta - v - np.pi))))
+                * (np.exp(kappa * np.cos(theta - v - np.pi)))
                 * (1 / (2 * np.pi * i0(kappa)))
             )
             # 1*( np.exp(kappa*np.cos((theta-v+np.pi)))) *(1/(2*np.pi*i0(kappa)))
             probs_v = np.ones(*v.shape) / 2
             probs = probs_v * probs_theta
         elif self._latent_distribution == "unimodal":
-            sig2 = 1
             probs_theta = 1 / (2 * np.pi)
             probs_v = 2 * np.exp(-2 * v)  # np.sqrt(2*np.pi*sig2)*np.exp(-v**2/(2*sig2))
             probs = probs_v * probs_theta

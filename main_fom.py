@@ -3,45 +3,24 @@ Implementation of Inflation/Deflation method based on Block Neural Autoregressiv
 http://arxiv.org/abs/1904.04676
 """
 
-import warnings
-import logging
-import torch
-import torch.nn as nn
-import torch.nn.functional as F
-import torch.distributions as D
-from torch.utils.data import DataLoader, TensorDataset
-import sys
-
-import math
-import numpy as np
-import os
-import time
 import argparse
+import logging
+import os
 import pprint
-from functools import partial
-from scipy.special import gamma
+import sys
+import warnings
 
 # import matplotlib
 # matplotlib.use('Agg')
-import matplotlib
-from matplotlib import pyplot as plt
-import mpl_toolkits.mplot3d.axes3d as p3
-from tqdm import tqdm
-import pdb
+import numpy as np
+import torch
+from torch.utils.data import DataLoader
 
-from sklearn.datasets import make_swiss_roll
-from sklearn.preprocessing import MinMaxScaler
-from sklearn.decomposition import PCA
-from scipy.special import i0
-from scipy import integrate
-
-from datasets import load_simulator, SIMULATORS
+from datasets import load_simulator
 from models import BlockNeuralAutoregressiveFlow as BNAF
 from plotting import plt_latent_fom as plot_latent
+from utils import integrand_circle, load_checkpoint
 
-from utils import load_checkpoint
-
-from torch.utils.data import DataLoader
 # from utils import create_filename
 
 logger = logging.getLogger(__name__)
@@ -162,7 +141,7 @@ def calculate_KS_stats(args, model, simulator, precision=100, tag="test"):
         for k in range(prec):
             b = -np.pi * (prec - 1 - k) / (prec - 1) + np.pi * k / (prec - 1)
             z = torch.linspace(-np.pi, b, 1000)
-            dens = integrand_circle(z, model, args.datadim, args.pieepsilon**2)
+            dens = integrand_circle(z, model, args.datadim, args.sig2, args.device)
             CDF_model[k] = torch.trapz(dens, z)
             log_prob = torch.tensor(simulator._log_density(z.cpu().numpy()))
             CDF_original[k] = torch.trapz(torch.exp(log_prob), z)
@@ -171,7 +150,7 @@ def calculate_KS_stats(args, model, simulator, precision=100, tag="test"):
         logger.info("KS statistics: %s", KS_test)
     elif args.dataset in ["torus", "swiss_roll", "sphere", "hyperboloid"]:
         n_pts = precision
-        data, latent, true_probs, jacobians, multiplier = simulator.generate_grid(
+        _data, latent, true_probs, _jacobians, multiplier = simulator.generate_grid(
             n_pts, mode="data_space"
         )
 
@@ -410,7 +389,6 @@ with torch.no_grad():
 def train_flow(
     model, simulator, loss_fn, optimizer, scheduler, args, double_precision=False
 ):
-    losses = []
     best_loss = np.inf
     dtype = torch.double if double_precision else torch.float
 
@@ -524,7 +502,7 @@ if __name__ == "__main__":
         os.makedirs(args.output_dir)
 
     args.device = torch.device(
-        "cuda:{}".format(args.cuda)
+        f"cuda:{args.cuda}"
         if args.cuda is not None and torch.cuda.is_available()
         else "cpu"
     )
@@ -587,7 +565,7 @@ if __name__ == "__main__":
         )
         logger.info("KS statistics: %s", KS_test)
         logger.info("Finished KDE...have an amazing day!")
-        quit()
+        sys.exit()
 
     loss_fn = compute_kl_pq_loss
 
@@ -597,11 +575,9 @@ if __name__ == "__main__":
 
     # save settings
     config = (
-        "Parsed args:\n{}\n\n".format(pprint.pformat(args.__dict__))
-        + "Num trainable params: {:,.0f}\n\n".format(
-            sum(p.numel() for p in model.parameters())
-        )
-        + "Model:\n{}".format(model)
+        f"Parsed args:\n{pprint.pformat(args.__dict__)}\n\n"
+        + f"Num trainable params: {sum(p.numel() for p in model.parameters()):,.0f}\n\n"
+        + f"Model:\n{model}"
     )
     config_path = os.path.join(args.output_dir, "config.txt")
     if not os.path.exists(config_path):

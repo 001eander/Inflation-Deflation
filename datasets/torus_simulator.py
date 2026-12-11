@@ -1,12 +1,13 @@
 #! /usr/bin/env python
 # torus: https://en.wikipedia.org/wiki/Torus
 
-import numpy as np
-from scipy.stats import norm
 import logging
+
+import numpy as np
+from scipy.special import i0
+
 from .base import BaseSimulator
 from .utils import NumpyDataset
-from scipy.special import i0
 
 logger = logging.getLogger(__name__)
 
@@ -214,7 +215,7 @@ class TorusSimulator(BaseSimulator):
             )
 
         if self._latent_distribution == "mixture":
-            kappa, mu11, mu12, mu21, mu22, mu31, mu32 = (
+            _kappa, mu11, mu12, mu21, mu22, mu31, mu32 = (
                 2,
                 0.21,
                 2.85,

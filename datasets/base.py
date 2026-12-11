@@ -1,7 +1,9 @@
-import numpy as np
-import os
 import logging
-from .utils import download_file_from_google_drive, NumpyDataset
+import os
+
+import numpy as np
+
+from .utils import NumpyDataset, download_file_from_google_drive
 
 logger = logging.getLogger(__name__)
 
@@ -52,7 +54,7 @@ class BaseSimulator:
             raise NotImplementedError(
                 "SCANDAL training not implemented for this dataset"
             )
-        if ood and not os.path.exists("{}/x_ood.npy".format(dataset_dir)):
+        if ood and not os.path.exists(f"{dataset_dir}/x_ood.npy"):
             raise DatasetNotAvailableError
 
         # Download missing data
@@ -64,18 +66,14 @@ class BaseSimulator:
         param_label = ""
         if not train and true_param_id and true_param_id > 0:
             param_label = true_param_id
-        run_label = "_run{}".format(run) if run > 0 else ""
+        run_label = f"_run{run}" if run > 0 else ""
 
         if self.parameter_dim() is not None:
-            params = np.load(
-                "{}/theta_{}{}{}.npy".format(dataset_dir, tag, param_label, run_label)
-            )
+            params = np.load(f"{dataset_dir}/theta_{tag}{param_label}{run_label}.npy")
         else:
             params = np.ones(limit_samplesize)
 
-        path_to_data = r"{}/x_{}{}{}.npy".format(
-            dataset_dir, tag, param_label, run_label
-        )
+        path_to_data = rf"{dataset_dir}/x_{tag}{param_label}{run_label}.npy"
         if os.path.exists(path_to_data):
             # print('path_to_data ',path_to_data )
             x = np.load(os.path.normpath(path_to_data))
@@ -88,8 +86,8 @@ class BaseSimulator:
                 x = x[:limit_samplesize]
                 params = params[:limit_samplesize]
         else:
-            if not os.path.exists(r"{}".format(dataset_dir)):
-                os.makedirs(r"{}".format(dataset_dir))
+            if not os.path.exists(rf"{dataset_dir}"):
+                os.makedirs(rf"{dataset_dir}")
 
             if limit_samplesize is not None:
                 if train:
@@ -156,7 +154,7 @@ class BaseSimulator:
         os.makedirs(dataset_dir, exist_ok=True)
 
         for tag, file_id in self.gdrive_file_ids.items():
-            filename = "{}/{}.npy".format(dataset_dir, tag)
+            filename = f"{dataset_dir}/{tag}.npy"
             if not os.path.isfile(filename):
-                logger.info("Downloading {}.npy".format(tag))
+                logger.info(f"Downloading {tag}.npy")
                 download_file_from_google_drive(file_id, filename)

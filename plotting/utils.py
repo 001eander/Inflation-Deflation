@@ -48,10 +48,10 @@ def true_density(data, manifold, latent_distribution):
             mu12, kappa12 = np.pi / 2, kappa  # northpole
             mu21, kappa21 = np.pi, kappa
             mu22, kappa22 = 3 * np.pi / 2, kappa  # southpole
-            mu31, kappa31 = np.pi / 2, kappa
-            mu32, kappa32 = 0, kappa
+            mu31, _kappa31 = np.pi / 2, kappa
+            mu32, _kappa32 = 0, kappa
             mu41, kappa41 = np.pi / 2, 50
-            mu42, kappa42 = np.pi, kappa
+            mu42, _kappa42 = np.pi, kappa
 
             prob = (
                 (1 / (2 * np.pi * i0(kappa41)))
@@ -182,7 +182,7 @@ def true_density(data, manifold, latent_distribution):
             probs_theta = (
                 0.5
                 * (
-                    np.exp(kappa * np.cos((theta - mu11)))
+                    np.exp(kappa * np.cos(theta - mu11))
                     + np.exp(kappa * np.cos(theta - mu12))
                 )
                 * (1 / (2 * np.pi * i0(kappa)))
@@ -196,14 +196,13 @@ def true_density(data, manifold, latent_distribution):
             kappa = 6
             probs_theta = (
                 1
-                * (np.exp(kappa * np.cos((theta - v + np.pi))))
+                * (np.exp(kappa * np.cos(theta - v + np.pi)))
                 * (1 / (2 * np.pi * i0(kappa)))
             )
             # 1*( np.exp(kappa*np.cos((theta-v+np.pi)))) *(1/(2*np.pi*i0(kappa)))
             probs_v = np.ones(*v.shape) / 2
             probs = probs_v * probs_theta
         elif latent_distribution == "unimodal":
-            sig2 = 1
             probs_theta = 1 / (2 * np.pi)
             probs_v = 2 * np.exp(
                 -v / 0.5
@@ -239,13 +238,13 @@ def true_density(data, manifold, latent_distribution):
                 1
                 / 3
                 * (
-                    np.exp(kappa * np.cos((z1 - mu11)))
+                    np.exp(kappa * np.cos(z1 - mu11))
                     * np.exp(kappa * np.cos(z2 - mu12))
                     * (1 / (2 * np.pi * i0(kappa)) ** 2)
-                    + np.exp(kappa * np.cos((z1 - mu21)))
+                    + np.exp(kappa * np.cos(z1 - mu21))
                     * np.exp(kappa * np.cos(z2 - mu22))
                     * (1 / (2 * np.pi * i0(kappa)) ** 2)
-                    + np.exp(kappa * np.cos((z1 - mu31)))
+                    + np.exp(kappa * np.cos(z1 - mu31))
                     * np.exp(kappa * np.cos(z2 - mu32))
                     * (1 / (2 * np.pi * i0(kappa)) ** 2)
                 )
@@ -390,7 +389,7 @@ def make_grid(n_pts, manifold="sphere", latent_distr="mixture"):
         data = x.T
 
         t = 3 / 2 * np.pi * (1 + 2 * v_mesh)
-        jacobians = 3 * np.pi * 21 * np.sqrt(1 + t**2)
+        3 * np.pi * 21 * np.sqrt(1 + t**2)
 
     elif manifold == "thin_spiral":
         u_ = np.linspace(0, 2.5, n_pts + 1)[1:]
@@ -473,8 +472,6 @@ def make_grid(n_pts, manifold="sphere", latent_distr="mixture"):
         x2 = np.sin(theta)
         sign = 1  # (-1)**np.random.binomial(size=len(theta), n=1, p= 0.5)
         data = np.stack([x1, x2, -sign * x2, sign * x1], axis=1)
-
-        jacobians = 2
 
     return latent, None, data, probs_true, dx, dy
 

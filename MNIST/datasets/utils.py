@@ -1,10 +1,10 @@
 import os
-import numpy as np
-import torch
-import requests
-import pandas as pd
-from matplotlib import pyplot as plt
 
+import numpy as np
+import pandas as pd
+import requests
+import torch
+from matplotlib import pyplot as plt
 from torch.utils.data import Dataset
 
 
@@ -226,7 +226,7 @@ class Preprocess:
         return inputs
 
 
-class RandomHorizontalFlipTensor(object):
+class RandomHorizontalFlipTensor:
     """Random horizontal flip of a CHW image tensor."""
 
     def __init__(self, p=0.5):
@@ -239,4 +239,4 @@ class RandomHorizontalFlipTensor(object):
         return img
 
     def __repr__(self):
-        return self.__class__.__name__ + "(p={})".format(self.p)
+        return self.__class__.__name__ + f"(p={self.p})"

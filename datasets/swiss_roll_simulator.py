@@ -1,12 +1,13 @@
 #! /usr/bin/env python
 # torus: https://en.wikipedia.org/wiki/Torus
 
-import numpy as np
-from scipy.stats import norm
 import logging
+
+import numpy as np
+from scipy.special import i0
+
 from .base import BaseSimulator
 from .utils import NumpyDataset
-from scipy.special import i0
 
 logger = logging.getLogger(__name__)
 
@@ -148,7 +149,7 @@ class SwissRollSimulator(BaseSimulator):
             )
 
         elif self._latent_distribution == "correlated":
-            kappa, mu = 5, 0.0
+            kappa, _mu = 5, 0.0
             u = np.random.uniform(
                 0, 1, n
             )  # (np.random.vonmises(0,0,n )+np.pi) / (2*np.pi)
@@ -234,7 +235,7 @@ class SwissRollSimulator(BaseSimulator):
                 / i0(kappa) ** 2
             )  # *(1/(2*np.pi*i0(kappa))**2) * (2*np.pi)**2
         elif self._latent_distribution == "correlated":
-            kappa, mu = 5, 0.0
+            kappa, _mu = 5, 0.0
             probs = (
                 2
                 * np.pi
@@ -333,11 +334,7 @@ class SwissRollSimulator(BaseSimulator):
 
     def calculate_gauss_curvature(self, u, v):
         a = 1.5 * np.pi
-        E = 3 * np.pi * np.sqrt(1 + (a + 3 * np.pi * v) ** 2)
-        F = 0
-        G = 21
-        e = 0
-        f = 0
+        _E = 3 * np.pi * np.sqrt(1 + (a + 3 * np.pi * v) ** 2)
         # #----
         # Wolfram alpha input: {3*pi*cos\(40)a+3*pi*v\(41)-3*pi*\(40)a+3*pi*v\(41)*sin\(40)a+3*pi*v\(41),0,3*pi*sin\(40)a+3*pi*v\(41)+3*pi*\(40)a+3*pi*v\(41)*cos\(40)a+3*pi*v\(41)}x{0,21\(44)0}
         # x_vv = np.array([-(3*np.pi)**2 * np.sin(a+3*np.pi*v) - 3*np.pi * (3*np.pi * np.sin(a+3*np.pi*v) + (a+3*np.pi*v) * np.cos(a+3*np.pi*v)),np.zeros(len(v)), (3*np.pi)**2 * np.cos(a+3*np.pi*v) + 3*np.pi * (3*np.pi * np.cos(a+3*np.pi*v) - (a+3*np.pi * v) * np.sin(a+3*np.pi*v))])

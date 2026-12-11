@@ -1,19 +1,12 @@
-import numpy as np
-from pathlib import Path
-import matplotlib as mpl
-from matplotlib import pyplot as plt
-import mpl_toolkits.mplot3d.axes3d as p3
-from matplotlib.colors import ListedColormap
-
-from basic_units import radians
-
-from mpl_toolkits.axes_grid1.inset_locator import zoomed_inset_axes
-from mpl_toolkits.axes_grid1.inset_locator import mark_inset
-
-import matplotlib.gridspec as gridspec
 import os
+from pathlib import Path
 
-from utils import make_grid, set_ticks_and_labels, no_ticks
+import matplotlib as mpl
+import numpy as np
+from matplotlib import gridspec
+from matplotlib import pyplot as plt
+
+from utils import make_grid, no_ticks, set_ticks_and_labels
 
 
 def plt_errorbar(
@@ -39,8 +32,6 @@ plt.rc("figure", titlesize=BIGGER_SIZE)
 
 import matplotlib
 from matplotlib.colors import Normalize as norm
-
-norm = matplotlib.colors.Normalize()
 
 
 def plt_latent(latent, probs, title, x_shift=0.5, title_shift=1.0):
@@ -139,10 +130,6 @@ for manifolds in [manifolds1, manifolds2]:
             elif manifold == "torus":
                 ax = fig.add_subplot(outer[count, 0], projection="3d")
                 ax.set_zlim(-3, 3)
-                import matplotlib
-                from matplotlib.colors import Normalize as norm
-
-                norm = matplotlib.colors.Normalize()
                 ax.plot_surface(
                     data[:, 1].reshape([n_pts, n_pts]),
                     data[:, 0].reshape([n_pts, n_pts]),
@@ -406,12 +393,14 @@ for manifolds in [manifolds1, manifolds2]:
     axes = np.array(axes)
     # Get the bounding boxes of the axes including text decorations
     r = fig.canvas.get_renderer()
-    get_bbox = lambda ax: ax.get_tightbbox(r).transformed(fig.transFigure.inverted())
-    bboxes = np.array(list(map(get_bbox, axes)), mtrans.Bbox).reshape(axes.shape)
+    get_bbox = lambda ax, r=r, fig=fig: ax.get_tightbbox(r).transformed(
+        fig.transFigure.inverted()
+    )
+    bboxes = np.array([get_bbox(ax) for ax in axes], mtrans.Bbox).reshape(axes.shape)
 
     # Get the minimum and maximum extent, get the coordinate half-way between those
-    ymax = np.array(list(map(lambda b: b.y1, bboxes))).reshape(axes_shape).max(axis=1)
-    ymin = np.array(list(map(lambda b: b.y0, bboxes))).reshape(axes_shape).min(axis=1)
+    ymax = np.array([b.y1 for b in bboxes]).reshape(axes_shape).max(axis=1)
+    ymin = np.array([b.y0 for b in bboxes]).reshape(axes_shape).min(axis=1)
     ys = np.c_[ymax[1:], ymin[:-1]].mean(axis=1)
 
     # Draw a horizontal lines at those coordinates

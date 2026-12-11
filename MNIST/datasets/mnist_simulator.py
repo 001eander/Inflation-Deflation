@@ -1,9 +1,10 @@
-import numpy as np
-import os
 import logging
+import os
+
+import numpy as np
 import torch
 
-from .base import BaseSimulator, IntractableLikelihoodError
+from .base import BaseSimulator
 from .utils import NumpyDataset
 
 logger = logging.getLogger(__name__)
@@ -74,7 +75,7 @@ class MNISTSimulator(BaseSimulator):
     ):
         tag = "train" if train else "test_" + str(label)
 
-        path_to_data = r"{}/x_{}.npy".format(dataset_dir, tag)
+        path_to_data = rf"{dataset_dir}/x_{tag}.npy"
 
         if os.path.exists(path_to_data):
             x = np.load(os.path.normpath(path_to_data))

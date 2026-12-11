@@ -1,10 +1,12 @@
 #! /usr/bin/env python
+# ruff: noqa: N999
+
+import logging
 
 import numpy as np
-from scipy.stats import norm
-import logging
-from .base import BaseSimulator, IntractableLikelihoodError
 from scipy.special import i0
+
+from .base import BaseSimulator
 
 logger = logging.getLogger(__name__)
 
@@ -37,7 +39,7 @@ class VonMisesSimulator(BaseSimulator):
         raise NotImplementedError
 
     def sample(self, n_samples, parameters=None):
-        z = self._draw_z(n)
+        z = self._draw_z(n_samples)
         x = self._transform_z_to_x(z)
         return x
 

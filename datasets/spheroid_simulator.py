@@ -1,15 +1,16 @@
 #! /usr/bin/env python
 # torus: https://en.wikipedia.org/wiki/Torus
 
-import numpy as np
-from scipy.stats import norm
 import logging
-from .base import BaseSimulator
-from .utils import NumpyDataset
+
+import numpy as np
 
 # from .utils import _cartesian_to_spherical
 from scipy.special import i0
 from scipy.stats import expon
+
+from .base import BaseSimulator
+from .utils import NumpyDataset
 
 logger = logging.getLogger(__name__)
 
@@ -247,13 +248,13 @@ class SpheRoidSimulator(BaseSimulator):
                 1
                 / 3
                 * (
-                    np.exp(kappa * np.cos((z1 - mu11)))
+                    np.exp(kappa * np.cos(z1 - mu11))
                     * np.exp(kappa * np.cos(z2 - mu12))
                     * (1 / (2 * np.pi * i0(kappa)) ** 2)
-                    + np.exp(kappa * np.cos((z1 - mu21)))
+                    + np.exp(kappa * np.cos(z1 - mu21))
                     * np.exp(kappa * np.cos(z2 - mu22))
                     * (1 / (2 * np.pi * i0(kappa)) ** 2)
-                    + np.exp(kappa * np.cos((z1 - mu31)))
+                    + np.exp(kappa * np.cos(z1 - mu31))
                     * np.exp(kappa * np.cos(z2 - mu32))
                     * (1 / (2 * np.pi * i0(kappa)) ** 2)
                 )
@@ -324,7 +325,7 @@ class SpheRoidSimulator(BaseSimulator):
             kappa = 6
             return (
                 (1 / 3)
-                * np.exp(kappa * np.cos((u - mu)))
+                * np.exp(kappa * np.cos(u - mu))
                 * np.exp(kappa * np.cos(v - m))
                 * (1 / (2 * np.pi * i0(kappa)) ** 2)
             )

@@ -1,13 +1,15 @@
-# -*- coding: utf-8 -*-
+# ruff: noqa: N999
 """
 Created on Thu Dec  2 10:20:52 2021
 KS aggregator
 @author: horvat
 """
 
-import numpy as np
-import os, re
+import os
+import re
 from shutil import copyfile
+
+import numpy as np
 
 root_dir = r"./results/stiefel"  # swiss_roll, torus, sphere, spheroid, thin_spiral, hyperboloid
 
@@ -19,7 +21,7 @@ for density in [
     "exponential",
 ]:  # ,'mixture' 'exponential', 'unimodal' 'unimodal', 'exponential',
     print(density)
-    data_path = os.path.join(root_dir, density)  #
+    data_path = os.path.join(root_dir, density)
 
     for noise_type in ["gaussian", "normal"]:
         KS_star = np.inf

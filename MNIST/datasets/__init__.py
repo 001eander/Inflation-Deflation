@@ -1,28 +1,57 @@
 import logging
 
-from .base import IntractableLikelihoodError, DatasetNotAvailableError
-from .spherical_simulator import SphericalGaussianSimulator
-from .sphere_simulator import SphereSimulator
-from .torus_simulator import TorusSimulator
-from .hyperboloid_simulator import HyperboloidSimulator
+from .base import DatasetNotAvailableError, IntractableLikelihoodError
+from .collider import WBF2DLoader, WBF40DLoader, WBFLoader
 from .conditional_spherical_simulator import ConditionalSphericalGaussianSimulator
-from .images import (
-    ImageNetLoader,
+from .hyperboloid_simulator import HyperboloidSimulator
+from .images import (  # , MNISTLoader
     CelebALoader,
     FFHQStyleGAN2DLoader,
-    IMDBLoader,
     FFHQStyleGAN64DLoader,
-)  # , MNISTLoader
-from .collider import WBFLoader, WBF2DLoader, WBF40DLoader
-from .polynomial_surface_simulator import PolynomialSurfaceSimulator
+    ImageNetLoader,
+    IMDBLoader,
+)
 from .lorenz import LorenzSimulator
-from .thin_spiral import ThinSpiralSimulator
+from .mixture_on_sphere import MixtureSphereSimulator
+from .mnist_simulator import MNISTSimulator
+from .polynomial_surface_simulator import PolynomialSurfaceSimulator
+from .sphere_simulator import SphereSimulator
+from .spherical_simulator import SphericalGaussianSimulator
 from .swiss_roll_simulator import SwissRollSimulator
 from .thin_disk import ThinDiskSimulator
-from .von_Mises_on_circle import VonMisesSimulator
-from .mixture_on_sphere import MixtureSphereSimulator
+from .thin_spiral import ThinSpiralSimulator
+from .torus_simulator import TorusSimulator
 from .utils import NumpyDataset
-from .mnist_simulator import MNISTSimulator
+from .von_Mises_on_circle import VonMisesSimulator
+
+__all__ = [
+    "SIMULATORS",
+    "CelebALoader",
+    "ConditionalSphericalGaussianSimulator",
+    "DatasetNotAvailableError",
+    "FFHQStyleGAN2DLoader",
+    "FFHQStyleGAN64DLoader",
+    "HyperboloidSimulator",
+    "IMDBLoader",
+    "ImageNetLoader",
+    "IntractableLikelihoodError",
+    "LorenzSimulator",
+    "MNISTSimulator",
+    "MixtureSphereSimulator",
+    "NumpyDataset",
+    "PolynomialSurfaceSimulator",
+    "SphereSimulator",
+    "SphericalGaussianSimulator",
+    "SwissRollSimulator",
+    "ThinDiskSimulator",
+    "ThinSpiralSimulator",
+    "TorusSimulator",
+    "VonMisesSimulator",
+    "WBF2DLoader",
+    "WBF40DLoader",
+    "WBFLoader",
+    "load_simulator",
+]
 
 logger = logging.getLogger(__name__)
 
@@ -130,7 +159,7 @@ def load_simulator(args):
             sig2=args.sig2,
         )
     else:
-        raise ValueError("Unknown dataset {}".format(args.dataset))
+        raise ValueError(f"Unknown dataset {args.dataset}")
 
     args.datadim = simulator.data_dim()
     return simulator

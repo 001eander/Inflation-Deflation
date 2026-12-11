@@ -1,12 +1,13 @@
 #! /usr/bin/env python
 
-import numpy as np
-from scipy.stats import norm
 import logging
+
+import numpy as np
+import torch
+from scipy.special import i0
+
 from .base import BaseSimulator
 from .utils import NumpyDataset
-from scipy.special import i0
-import torch
 
 logger = logging.getLogger(__name__)
 
@@ -178,13 +179,13 @@ class SphereSimulator(BaseSimulator):
             phi = samples[:, 0].cpu().numpy()
             theta = samples[:, 1].cpu().numpy()
         elif self._latent_distribution == "unimodal":
-            kappa, mu1, mu2 = 6, np.pi / 2, np.pi
+            kappa, _mu1, _mu2 = 6, np.pi / 2, np.pi
             theta = (np.random.vonmises(0, kappa, n) + np.pi) / 2  # (2*np.pi)
             phi = np.random.vonmises(0, kappa, n) + np.pi
 
         elif self._latent_distribution == "correlated":
             kappa, kappa1 = 6.0, 50
-            mu11, mu12, mu21, mu22, mu31, mu32 = (
+            mu11, mu12, _mu21, mu22, mu31, mu32 = (
                 0,
                 0,
                 0,
@@ -309,10 +310,10 @@ class SphereSimulator(BaseSimulator):
             mu12, kappa12 = np.pi / 2, kappa  # northpole
             mu21, kappa21 = np.pi, kappa
             mu22, kappa22 = 3 * np.pi / 2, kappa  # southpole
-            mu31, kappa31 = np.pi / 2, kappa
-            mu32, kappa32 = 0, kappa
+            _mu31, _kappa31 = np.pi / 2, kappa
+            _mu32, _kappa32 = 0, kappa
             mu41, kappa41 = np.pi / 2, 50
-            mu42, kappa42 = np.pi, kappa
+            _mu42, _kappa42 = np.pi, kappa
 
             prob = (
                 (1 / (2 * np.pi * i0(kappa41)))
@@ -417,13 +418,13 @@ class SphereSimulator(BaseSimulator):
 
         elif self._latent_distribution == "correlated":
             kappa = 6.0
-            mu11, kappa11 = 0, kappa
-            mu12, kappa12 = np.pi / 2, kappa  # northpole
-            mu21, kappa21 = np.pi, kappa
-            mu22, kappa22 = 3 * np.pi / 2, kappa  # southpole
-            mu31, kappa31 = np.pi / 2, kappa
-            mu32, kappa32 = 0, kappa
-            mu41, kappa41 = np.pi / 2, 50
+            mu11, _kappa11 = 0, kappa
+            mu12, _kappa12 = np.pi / 2, kappa  # northpole
+            mu21, _kappa21 = np.pi, kappa
+            mu22, _kappa22 = 3 * np.pi / 2, kappa  # southpole
+            _mu31, _kappa31 = np.pi / 2, kappa
+            _mu32, _kappa32 = 0, kappa
+            mu41, _kappa41 = np.pi / 2, 50
             bound = (
                 2
                 * self._density([theta, phi])

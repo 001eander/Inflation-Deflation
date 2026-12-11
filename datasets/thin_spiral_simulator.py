@@ -1,12 +1,12 @@
 #! /usr/bin/env python
 # torus: https://en.wikipedia.org/wiki/Torus
 
-import numpy as np
-from scipy.stats import norm
 import logging
+
+import numpy as np
+
 from .base import BaseSimulator
 from .utils import NumpyDataset
-from scipy.special import i0
 
 logger = logging.getLogger(__name__)
 

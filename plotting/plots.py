@@ -1,25 +1,22 @@
-import torch
-import numpy as np
 import logging
-from matplotlib import pyplot as plt
 import os
+
+import numpy as np
+import torch
+from matplotlib import pyplot as plt
 
 logger = logging.getLogger(__name__)
 
 
 def plt_latent_distribution(
-    output_dir,
-    simulator,
-    model,
-    i_epoch=0,
-    n_grid=100,
-    dtype=torch.float,
-    device=torch.device("cpu"),
+    output_dir, simulator, model, i_epoch=0, n_grid=100, dtype=torch.float, device=None
 ):
     """Plots latent density"""
+    if device is None:
+        device = torch.device("cpu")
     if simulator.latent_dim() == 2:
         model.eval()
-        data_grid, latent, true_probs, jacobians, multiplier = simulator.generate_grid(
+        data_grid, latent, true_probs, jacobians, _multiplier = simulator.generate_grid(
             n_grid, mode="data_space"
         )
 
@@ -67,12 +64,10 @@ def plt_latent_distribution(
         ax = fig.add_subplot(122)
         ax.pcolormesh(u, v, probs, cmap=plt.cm.jet, shading="auto")
         plt.tight_layout()
-        plt.savefig(
-            os.path.join(output_dir, "latent_density_step_{}.pdf".format(i_epoch))
-        )
+        plt.savefig(os.path.join(output_dir, f"latent_density_step_{i_epoch}.pdf"))
         plt.close()
     elif simulator.latent_dim() == 1:
-        data_, latent, true_probs, jacobians, multiplier = simulator.generate_grid(
+        data_, latent, true_probs, jacobians, _multiplier = simulator.generate_grid(
             n_grid, mode="data_space"
         )
 
@@ -113,26 +108,20 @@ def plt_latent_distribution(
 
         # ax.pcolormesh(u,v, probs, cmap = plt.cm.jet, shading='auto')
         plt.tight_layout()
-        plt.savefig(
-            os.path.join(output_dir, "latent_density_step_{}.pdf".format(i_epoch))
-        )
+        plt.savefig(os.path.join(output_dir, f"latent_density_step_{i_epoch}.pdf"))
         plt.close()
 
 
 def plt_latent_fom(
-    output_dir,
-    simulator,
-    model,
-    i_epoch=0,
-    n_grid=100,
-    dtype=torch.float,
-    device=torch.device("cpu"),
+    output_dir, simulator, model, i_epoch=0, n_grid=100, dtype=torch.float, device=None
 ):
     """Plots latent density"""
+    if device is None:
+        device = torch.device("cpu")
     if simulator.latent_dim() == 2:
         model.eval()
-        data_grid, latent, true_probs, jacobians, multiplier = simulator.generate_grid(
-            n_grid, mode="data_space"
+        _data_grid, latent, true_probs, _jacobians, _multiplier = (
+            simulator.generate_grid(n_grid, mode="data_space")
         )
 
         u_, v_ = latent[0], latent[1]
@@ -184,12 +173,10 @@ def plt_latent_fom(
         ax = fig.add_subplot(122)
         ax.pcolormesh(u, v, probs, cmap=plt.cm.jet, shading="auto")
         plt.tight_layout()
-        plt.savefig(
-            os.path.join(output_dir, "latent_density_step_{}.pdf".format(i_epoch))
-        )
+        plt.savefig(os.path.join(output_dir, f"latent_density_step_{i_epoch}.pdf"))
         plt.close()
     elif simulator.latent_dim() == 1:
-        data_, latent, true_probs, jacobians, multiplier = simulator.generate_grid(
+        _data, latent, true_probs, _jacobians, _multiplier = simulator.generate_grid(
             n_grid, mode="data_space"
         )
 
@@ -216,10 +203,6 @@ def plt_latent_fom(
             torch.exp(log_prob).detach().cpu().numpy()
         )  # * np.sqrt(jacobians) #* np.sqrt(2*np.pi*0.01)
 
-        import pdb
-
-        pdb.set_trace()
-
         fig = plt.figure(figsize=(4.0, 6.0))
         ax = fig.add_subplot(1, 1, 1)
         ax.plot(latent, true_probs, label="original")
@@ -228,7 +211,5 @@ def plt_latent_fom(
 
         # ax.pcolormesh(u,v, probs, cmap = plt.cm.jet, shading='auto')
         plt.tight_layout()
-        plt.savefig(
-            os.path.join(output_dir, "latent_density_step_{}.pdf".format(i_epoch))
-        )
+        plt.savefig(os.path.join(output_dir, f"latent_density_step_{i_epoch}.pdf"))
         plt.close()

@@ -1,18 +1,10 @@
-import numpy as np
-import matplotlib as mpl
-from matplotlib import pyplot as plt
-import mpl_toolkits.mplot3d.axes3d as p3
-from matplotlib.colors import ListedColormap
-
-from basic_units import radians
-
-from mpl_toolkits.axes_grid1.inset_locator import zoomed_inset_axes
-from mpl_toolkits.axes_grid1.inset_locator import mark_inset
-
-import matplotlib.gridspec as gridspec
 import os
 
-from utils import make_grid, set_ticks_and_labels, no_ticks
+import numpy as np
+from matplotlib import gridspec
+from matplotlib import pyplot as plt
+
+from utils import make_grid, set_ticks_and_labels
 
 
 def plt_errorbar(
@@ -41,11 +33,6 @@ def plt_errorbar(
 #     max_input = np.max(inputs_)
 #     inputs_norm = inputs_/max_input  #<---to [0,1]
 #     return inputs_norm*max_value #<---to [0,max_value]
-
-import matplotlib
-from matplotlib.colors import Normalize as norm
-
-norm = matplotlib.colors.Normalize()
 
 
 def plt_latent(latent, probs, title, x_shift=0.5, title_shift=1.0):
