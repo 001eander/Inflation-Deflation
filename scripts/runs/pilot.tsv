@@ -1,0 +1,9 @@
+# Pilot anchor runs for sphere / correlated, seed=2.
+# Columns are tab-separated:
+#   run_id  method  dataset  latent  noise_type  sig2  seed  array_index  entrypoint
+# method=nid|iid use main_cluster.py and select sig2 through SLURM_ARRAY_TASK_ID
+# (1-based index into the official sigma list). method=fom uses main_fom.py.
+# Do not edit sig2 formatting: official code writes sig2_<str(float)>_seed_<seed>.
+pilot_nid_sig2_1e-3	nid	sphere	correlated	normal	0.001	2	14	main_cluster.py
+pilot_iid_sig2_1e-3	iid	sphere	correlated	gaussian	0.001	2	14	main_cluster.py
+pilot_fom	fom	sphere	correlated	FOM	0.0	2	-	main_fom.py

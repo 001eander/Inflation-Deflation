@@ -12,3 +12,7 @@
 - [ ] 每个作业/worker 的日志写入 `logs/`；结果写入 `outputs/sphere_correlated/`，目录名包含 σ² 与 seed。
 - [ ] 锚点 run 失败，或 σ²=1e-3 的锚点 KS 异常（例如 >0.5）时，暂停提交并把诊断写入记录。
 - [ ] 产出覆盖全部已完成 run 的 manifest（σ²、方法、状态、耗时、主机、GPU、KS）。
+
+## Comments
+
+- 2026-12-11: 主批次应沿用 pilot 的节点过滤：除 gpu09/gpu10 外还需排除 L20 节点 gpu14–18（torch 2.6.0+cu118 无 sm_89 cubin/PTX）。可复用 `scripts/run_worker.sh` 与静态 run 列表格式。

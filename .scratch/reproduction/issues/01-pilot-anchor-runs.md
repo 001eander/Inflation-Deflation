@@ -12,3 +12,7 @@
 - [ ] 记录每个 run 的 wall time；日志写入 `logs/`，结果写入 `outputs/sphere_correlated/`，目录名包含 σ² 与 seed。
 - [ ] 计算节点使用 `UV_NO_SYNC=1` 和仓库已有 `.venv`，全程不访问外网。
 - [ ] 提交前把最终作业脚本和 `bsub` 命令交给用户确认；未确认不提交。
+
+## Comments
+
+- 2026-12-11: 已实现 pilot 编排：`scripts/run_pilot.sh`（LSF 4 卡作业）、`scripts/run_worker.sh`（一卡一 worker、串行 run、wall time/状态记录）、`scripts/runs/pilot.tsv`（静态锚点列表）、`scripts/check_pilot.py`（产物、CUDA device、KS 量级、density 形状与 wall time 校验）。离线 `DRY_RUN=1` 预演通过。环境检查发现 torch 2.6.0+cu118 只带 sm_37–90 cubin、无 sm_89/PTX，L20 节点 gpu14–18 无法运行该环境；作业 select 在排除 gpu09/gpu10 之外同时排除 gpu14–18（已同步到 spec 与 issue 03）。日志按本 ticket 使用 `logs/`。等待用户确认 `bsub` 后提交；pilot 结果出来后再勾选上方检查项。

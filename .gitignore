@@ -366,3 +366,9 @@ FodyWeavers.xsd
 .venv/
 venv/
 uv.lock
+# Reproduction experiment artifacts
+!logs/
+logs/*
+!logs/.gitkeep
+outputs/*
+!outputs/.gitkeep

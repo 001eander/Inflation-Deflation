@@ -55,7 +55,7 @@ Status: ready-for-agent
 - **σ² 选择**：作业脚本在每次调用前导出 `SLURM_ARRAY_TASK_ID`，由官方入口自行选出 σ²；不新增 Python 参数或配置解析器。
 - **超参数**：50,000 个梯度步；BNAF hidden 210 × 6 层；Adam，lr 0.1，decay 0.5，patience 2000；batch 200；最终 KS 使用 500×500 精度。以上与仓库 config 及论文 Table 4 一致。
 - **训练期绘图**：不启用训练期 `--plot`；最终密度从 `KS_final.npy` 同目录的 `density_flow.npy` 生成，减少额外开销。
-- **LSF 作业**：最多 5 个并发作业；每个作业申请 4 张同一节点上的 GPU（`span[hosts=1]`、`order[ut]`、排除 gpu09/gpu10）；作业内每个 worker 绑定 `CUDA_VISIBLE_DEVICES` 中的一张物理卡，串行执行分配到的 run；4 卡无法放置时降级为 2 卡。提交时逐个检查 `bjobs`，保证 pending 数不超过 1。
+- **LSF 作业**：最多 5 个并发作业；每个作业申请 4 张同一节点上的 GPU（`span[hosts=1]`、`order[ut]`、排除 gpu09/gpu10，并因 torch 2.6.0+cu118 无 sm_89 cubin/PTX 而排除 L20 节点 gpu14–18）；作业内每个 worker 绑定 `CUDA_VISIBLE_DEVICES` 中的一张物理卡，串行执行分配到的 run；4 卡无法放置时降级为 2 卡。提交时逐个检查 `bjobs`，保证 pending 数不超过 1。
 - **并行划分**：pilot 结束后，剩余 52 个 run 扁平化为一个列表，按 5 个作业切块；每个作业的 4 个 worker 各自串行处理约 2–3 个 run；correlated 的 NID/IID run 排在列表前部。
 - **输出布局**：原始结果根为 `outputs/sphere_correlated/`，其下沿用官方入口生成的 `<dataset>/<latent>/<noise_type>/sig2_<σ²>_seed_2/` 结构；分析产物（数组、图、表、报告）写入 `outputs/analysis/`。
 - **日志布局**：LSF 作业级日志为 `logs/<jobname>_<jobid>.out` 与 `.err`；每个 worker 另写 `logs/<jobname>_<jobid>_w<i>.log`。
