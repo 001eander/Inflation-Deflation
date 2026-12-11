@@ -372,3 +372,6 @@ logs/*
 !logs/.gitkeep
 outputs/*
 !outputs/.gitkeep
+
+# Temporary paper crops used while verifying the paper table
+.scratch/reproduction/paper_crops/

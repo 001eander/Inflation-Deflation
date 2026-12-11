@@ -1,0 +1,10 @@
+# Diagnostic NID runs for the pilot follow-up.
+# Output root: outputs/diagnostics/pilot_nid_spread
+# Columns are tab-separated:
+#   run_id  method  dataset  latent  noise_type  sig2  seed  array_index  entrypoint
+# array_index is the 1-based index into the official sigma list in main_cluster.py:
+#   14 -> 0.001, 15 -> 0.005, 16 -> 0.01.
+diag_nid_sig2_1e-3_seed0	nid	sphere	correlated	normal	0.001	0	14	main_cluster.py
+diag_nid_sig2_1e-3_seed1	nid	sphere	correlated	normal	0.001	1	14	main_cluster.py
+diag_nid_sig2_5e-3_seed2	nid	sphere	correlated	normal	0.005	2	15	main_cluster.py
+diag_nid_sig2_1e-2_seed2	nid	sphere	correlated	normal	0.01	2	16	main_cluster.py
