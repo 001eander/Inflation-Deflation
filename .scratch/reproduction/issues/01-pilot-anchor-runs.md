@@ -16,3 +16,6 @@
 ## Comments
 
 - 2026-12-11: 已实现 pilot 编排：`scripts/run_pilot.sh`（LSF 4 卡作业）、`scripts/run_worker.sh`（一卡一 worker、串行 run、wall time/状态记录）、`scripts/runs/pilot.tsv`（静态锚点列表）、`scripts/check_pilot.py`（产物、CUDA device、KS 量级、density 形状与 wall time 校验）。离线 `DRY_RUN=1` 预演通过。环境检查发现 torch 2.6.0+cu118 只带 sm_37–90 cubin、无 sm_89/PTX，L20 节点 gpu14–18 无法运行该环境；作业 select 在排除 gpu09/gpu10 之外同时排除 gpu14–18（已同步到 spec 与 issue 03）。日志按本 ticket 使用 `logs/`。等待用户确认 `bsub` 后提交；pilot 结果出来后再勾选上方检查项。
+- 2026-12-11 21:14: pilot 作业 451357 在 gpu05 完成（4×V100S，745 s）。三个 run 的 `config.txt`、`checkpoint_best.pt`、`KS_final.npy`、`density_flow.npy` 全部存在；`density_flow.npy` 形状为 `(500, 500)`；KS 有限。wall time：NID 738 s、IID 649 s、FOM 663 s。KS：NID@1e-3 = 0.0166626、IID@1e-3 = 0.0304955、FOM = 0.0117478。
+- 2026-12-11: 核对论文 Fig. 5 第 2 行原表（600 DPI）：NID 0.00231、IID **0.01257**、FOM 0.01127。spec 与 issue 04 中的 IID 0.00261 是笔误，已更正为 0.01257；`check_pilot.py` 的 IID 期望量级也改为 1e-2。按更正后的门槛，IID 0.0305（论文 2.4×）和 FOM 0.01175（论文 1.04×）在量级内，NID 0.0167（论文 7.2×）仍异常。
+- 2026-12-11: 基础设施验证通过（CUDA preflight 4/4、离线 `.venv`、一卡一 worker、产物与 wall time）。但 NID 锚点 KS 明显高于论文，pilot 未通过；暂停主批次，待诊断 seed 方差、`checkpoint_best` 选择或最优 σ² 位置。

@@ -64,7 +64,7 @@ Status: ready-for-agent
 - **σ² 上下界**：使用官方 bounds 生成逻辑（最近邻下界、Prop. 7 / 高斯曲率上界）在至少一个结果目录存在后运行，产物写入分析目录。
 - **验收**：
   - Gate A（硬性）：KS–σ² 呈 U 形；大 σ² 区间 NID 明显优于 IID；最优 KS 落在 1e-3–1e-2；FOM 与 NID/IID 同量级；最优 σ² 与理论界不矛盾；无 NaN/崩溃。
-  - Gate B（目标）：最优 KS 落在论文值的 2× 以内——NID 0.00231、IID 0.00261、FOM 0.01127；最优 NID 的 σ² 预期在 1e-3 附近。
+  - Gate B（目标）：最优 KS 落在论文值的 2× 以内——NID 0.00231、IID 0.01257、FOM 0.01127；最优 NID 的 σ² 预期在 1e-3 附近。
   - 1 seed 下 Gate B 不作为硬门槛；Gate B 不达但 Gate A 达时，记录偏差与诊断，不调超参凑数。
 - **失败处理**：单 run 崩溃、NaN 或 KS 明显异常时，同 seed 重跑一次；仍失败则标记 `failed` 并继续；锚点 run 失败或 σ²=1e-3 的锚点 KS 异常（例如 >0.5）时暂停提交并诊断。
 - **报告**：Markdown 报告包含复现图、与论文的对照表、Gate A/B 状态、manifest 摘要、运行命令、commit hash、环境版本和偏差诊断。
@@ -96,7 +96,7 @@ Status: ready-for-agent
 
 ## Further Notes
 
-- 论文：Horvat & Pfister, “Density estimation on low-dimensional manifolds: an inflation-deflation approach”, arXiv:2105.12152v3。目标设置对应论文 Fig. 5 第 2 行（sphere / correlated）：NID 0.00231、IID 0.00261、FOM 0.01127，最优 NID 密度标注 σ²=0.001。
+- 论文：Horvat & Pfister, “Density estimation on low-dimensional manifolds: an inflation-deflation approach”, arXiv:2105.12152v3。目标设置对应论文 Fig. 5 第 2 行（sphere / correlated）：NID 0.00231、IID 0.01257、FOM 0.01127，最优 NID 密度标注 σ²=0.001。
 - 预期现象：KS–σ² 呈 U 形；NID 在较大 σ² 下仍保持低 KS，IID 先退化；σ²→0 时 KS 升高（零测度支撑）；σ²=0 作为对照预期 KS≈1。
 - 成本估计：55 次训练；单次 20–30 分钟时约 55–80 GPU-hours；20 个 worker 下主批次约 2–4 小时，pilot 另需约 30–60 分钟。实际耗时以 pilot 测量为准。
 - 提交前会把最终脚本与 `bsub` 命令交给用户确认；这是项目级硬性要求。

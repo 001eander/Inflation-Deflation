@@ -5,7 +5,7 @@ Checks, for every row of the pilot run list:
   * config.txt, checkpoint_best.pt, KS_final.npy, density_flow.npy exist;
   * config.txt records a CUDA device (the official entry silently falls back to CPU);
   * KS_final.npy is finite and below 0.5;
-  * KS is in the expected decade (1e-3 for NID/IID, 1e-2 for FOM);
+  * KS is in the expected decade (1e-3 for NID, 1e-2 for IID/FOM);
   * density_flow.npy is finite and has the official KS grid shape (500, 500);
   * wall time is recorded in walltime.txt (preferred) or the job manifest;
   * wall time above 3600s is reported as a warning.
@@ -21,7 +21,8 @@ from pathlib import Path
 import numpy as np
 
 KS_GRID = 500  # official calculate_KS_stats(..., precision=500), sphere multiplier=1
-EXPECTED_KS = {"nid": 1e-3, "iid": 1e-3, "fom": 1e-2}
+# Paper Fig. 5 row 2 (sphere/correlated): NID 0.00231, IID 0.01257, FOM 0.01127.
+EXPECTED_KS = {"nid": 1e-3, "iid": 1e-2, "fom": 1e-2}
 COLUMNS = (
     "run_id",
     "method",
