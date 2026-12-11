@@ -3,6 +3,7 @@
 Created on Fri Nov 19 11:16:30 2021
 BNAF
 """
+
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
@@ -14,6 +15,7 @@ from .made import MADE
 # Model components
 # --------------------
 
+
 class Transform(nn.Module):
     """Base class for all transform objects."""
 
@@ -22,8 +24,8 @@ class Transform(nn.Module):
 
     def inverse(self, inputs, context=None, full_jacobian=False):
         raise InverseNotAvailable()
-        
-        
+
+
 class CompositeTransform(Transform):
     """Composes several transforms into one, in the order they are given."""
 
@@ -53,7 +55,11 @@ class CompositeTransform(Transform):
                 # logger.debug("Transformation %s has Jacobian\n%s\nwith log abs det %s (ground truth %s)", type(func).__name__, jacobian.detach().numpy()[0], logabsdet_from_jacobian[0].item(), logabsdet[0].item())
 
                 # timer.timer(start="Jacobian multiplication")
-                total_jacobian = jacobian if total_jacobian is None else torch.bmm(jacobian, total_jacobian)
+                total_jacobian = (
+                    jacobian
+                    if total_jacobian is None
+                    else torch.bmm(jacobian, total_jacobian)
+                )
                 # timer.timer(stop="Jacobian multiplication")
 
             # logger.debug("Composite Jacobians \n %s", total_jacobian[0])
@@ -74,8 +80,8 @@ class CompositeTransform(Transform):
     def inverse(self, inputs, context=None, full_jacobian=False):
         funcs = (transform.inverse for transform in self._transforms[::-1])
         return self._cascade(inputs, funcs, context, full_jacobian)
-    
-    
+
+
 class AutoregressiveTransform(Transform):
     """Transforms each input variable with an invertible elementwise transformation.
 
@@ -92,7 +98,9 @@ class AutoregressiveTransform(Transform):
 
     def forward(self, inputs, context=None, full_jacobian=False):
         autoregressive_params = self.autoregressive_net(inputs, context)
-        outputs, logabsdet = self._elementwise_forward(inputs, autoregressive_params, full_jacobian=full_jacobian)
+        outputs, logabsdet = self._elementwise_forward(
+            inputs, autoregressive_params, full_jacobian=full_jacobian
+        )
         return outputs, logabsdet
 
     def inverse(self, inputs, context=None, full_jacobian=False):
@@ -101,7 +109,9 @@ class AutoregressiveTransform(Transform):
         logabsdet = None
         for _ in range(num_inputs):
             autoregressive_params = self.autoregressive_net(outputs, context)
-            outputs, logabsdet = self._elementwise_inverse(inputs, autoregressive_params, full_jacobian=full_jacobian)
+            outputs, logabsdet = self._elementwise_inverse(
+                inputs, autoregressive_params, full_jacobian=full_jacobian
+            )
         return outputs, logabsdet
 
     def _output_dim_multiplier(self):
@@ -113,8 +123,7 @@ class AutoregressiveTransform(Transform):
     def _elementwise_inverse(self, inputs, autoregressive_params, full_jacobian=False):
         raise NotImplementedError()
 
-        
-        
+
 class MaskedAffineAutoregressiveTransform(AutoregressiveTransform):
     def __init__(
         self,
@@ -131,7 +140,7 @@ class MaskedAffineAutoregressiveTransform(AutoregressiveTransform):
 
         # self.mu = torch.zeros(features)
         # self.sigma = torch.ones(features)
-        
+
         self.features = features
         made = MADE(
             features=features,
@@ -146,38 +155,48 @@ class MaskedAffineAutoregressiveTransform(AutoregressiveTransform):
             use_batch_norm=use_batch_norm,
         )
         super(MaskedAffineAutoregressiveTransform, self).__init__(made)
-        
+
         # base distribution for calculation of log prob under the model
-        self.register_buffer('base_dist_mean', torch.zeros(features))
-        self.register_buffer('base_dist_var', torch.ones(features))
+        self.register_buffer("base_dist_mean", torch.zeros(features))
+        self.register_buffer("base_dist_var", torch.ones(features))
 
     def _output_dim_multiplier(self):
         return 2
 
     @property
     def base_dist(self):
-        return D.Normal(self.base_dist_mean, self.base_dist_var) #D.Normal(self.mu, self.sigma)
+        return D.Normal(
+            self.base_dist_mean, self.base_dist_var
+        )  # D.Normal(self.mu, self.sigma)
 
     def _elementwise_forward(self, inputs, autoregressive_params, full_jacobian=False):
-        unconstrained_scale, shift = self._unconstrained_scale_and_shift(autoregressive_params)
+        unconstrained_scale, shift = self._unconstrained_scale_and_shift(
+            autoregressive_params
+        )
         scale = torch.sigmoid(unconstrained_scale + 2.0) + 1e-3
         log_scale = torch.log(scale)
         outputs = scale * inputs + shift
         if full_jacobian:
             raise NotImplementedError
         else:
-            logabsdet = log_scale # various.sum_except_batch(log_scale, num_batch_dims=1)
+            logabsdet = (
+                log_scale  # various.sum_except_batch(log_scale, num_batch_dims=1)
+            )
             return outputs, logabsdet
 
     def _elementwise_inverse(self, inputs, autoregressive_params, full_jacobian=False):
-        unconstrained_scale, shift = self._unconstrained_scale_and_shift(autoregressive_params)
+        unconstrained_scale, shift = self._unconstrained_scale_and_shift(
+            autoregressive_params
+        )
         scale = torch.sigmoid(unconstrained_scale + 2.0) + 1e-3
         log_scale = torch.log(scale)
         outputs = (inputs - shift) / scale
         if full_jacobian:
             raise NotImplementedError
         else:
-            logabsdet = - log_scale #-various.sum_except_batch(log_scale, num_batch_dims=1)
+            logabsdet = (
+                -log_scale
+            )  # -various.sum_except_batch(log_scale, num_batch_dims=1)
             return outputs, logabsdet
 
     def _unconstrained_scale_and_shift(self, autoregressive_params):
@@ -185,11 +204,14 @@ class MaskedAffineAutoregressiveTransform(AutoregressiveTransform):
         # unconstrained_scale = autoregressive_params[..., :split_idx]
         # shift = autoregressive_params[..., split_idx:]
         # return unconstrained_scale, shift
-        autoregressive_params = autoregressive_params.view(-1, self.features, self._output_dim_multiplier())
+        autoregressive_params = autoregressive_params.view(
+            -1, self.features, self._output_dim_multiplier()
+        )
         unconstrained_scale = autoregressive_params[..., 0]
         shift = autoregressive_params[..., 1]
         return unconstrained_scale, shift
-    
+
+
 class MaskedPiecewiseRationalQuadraticAutoregressiveTransform(AutoregressiveTransform):
     def __init__(
         self,
@@ -239,14 +261,18 @@ class MaskedPiecewiseRationalQuadraticAutoregressiveTransform(AutoregressiveTran
         else:
             raise ValueError
 
-    def _elementwise(self, inputs, autoregressive_params, inverse=False, full_jacobian=False):
+    def _elementwise(
+        self, inputs, autoregressive_params, inverse=False, full_jacobian=False
+    ):
 
         if full_jacobian:
             raise NotImplementedError
 
         batch_size, features = inputs.shape[0], inputs.shape[1]
 
-        transform_params = autoregressive_params.view(batch_size, features, self._output_dim_multiplier())
+        transform_params = autoregressive_params.view(
+            batch_size, features, self._output_dim_multiplier()
+        )
 
         unnormalized_widths = transform_params[..., : self.num_bins]
         unnormalized_heights = transform_params[..., self.num_bins : 2 * self.num_bins]
@@ -274,13 +300,17 @@ class MaskedPiecewiseRationalQuadraticAutoregressiveTransform(AutoregressiveTran
             min_bin_width=self.min_bin_width,
             min_bin_height=self.min_bin_height,
             min_derivative=self.min_derivative,
-            **spline_kwargs
+            **spline_kwargs,
         )
 
         return outputs, various.sum_except_batch(logabsdet)
 
     def _elementwise_forward(self, inputs, autoregressive_params, full_jacobian=False):
-        return self._elementwise(inputs, autoregressive_params, full_jacobian=full_jacobian)
+        return self._elementwise(
+            inputs, autoregressive_params, full_jacobian=full_jacobian
+        )
 
     def _elementwise_inverse(self, inputs, autoregressive_params, full_jacobian=False):
-        return self._elementwise(inputs, autoregressive_params, inverse=True, full_jacobian=full_jacobian)
+        return self._elementwise(
+            inputs, autoregressive_params, inverse=True, full_jacobian=full_jacobian
+        )

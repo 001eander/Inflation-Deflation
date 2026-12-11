@@ -12,6 +12,7 @@ def _get_input_degrees(in_features):
     """Returns the degrees an input to MADE should have."""
     return torch.arange(1, in_features + 1)
 
+
 def tile(x, n):
     # if not is_positive_int(n):
     #     raise TypeError("Argument 'n' must be a positive integer.")
@@ -22,28 +23,53 @@ def tile(x, n):
     x_ = x_.reshape(-1)
     return x_
 
+
 class MaskedLinear(nn.Linear):
     """A linear module with a masked weight matrix."""
 
-    def __init__(self, in_degrees, out_features, autoregressive_features, random_mask, is_output, bias=True):
-        super().__init__(in_features=len(in_degrees), out_features=out_features, bias=bias)
+    def __init__(
+        self,
+        in_degrees,
+        out_features,
+        autoregressive_features,
+        random_mask,
+        is_output,
+        bias=True,
+    ):
+        super().__init__(
+            in_features=len(in_degrees), out_features=out_features, bias=bias
+        )
         mask, degrees = self._get_mask_and_degrees(
-            in_degrees=in_degrees, out_features=out_features, autoregressive_features=autoregressive_features, random_mask=random_mask, is_output=is_output
+            in_degrees=in_degrees,
+            out_features=out_features,
+            autoregressive_features=autoregressive_features,
+            random_mask=random_mask,
+            is_output=is_output,
         )
         self.register_buffer("mask", mask)
         self.register_buffer("degrees", degrees)
 
     @classmethod
-    def _get_mask_and_degrees(cls, in_degrees, out_features, autoregressive_features, random_mask, is_output):
+    def _get_mask_and_degrees(
+        cls, in_degrees, out_features, autoregressive_features, random_mask, is_output
+    ):
         if is_output:
-            out_degrees = tile(_get_input_degrees(autoregressive_features), out_features // autoregressive_features)
+            out_degrees = tile(
+                _get_input_degrees(autoregressive_features),
+                out_features // autoregressive_features,
+            )
             mask = (out_degrees[..., None] > in_degrees).float()
 
         else:
             if random_mask:
                 min_in_degree = torch.min(in_degrees).item()
                 min_in_degree = min(min_in_degree, autoregressive_features - 1)
-                out_degrees = torch.randint(low=min_in_degree, high=autoregressive_features, size=[out_features], dtype=torch.long)
+                out_degrees = torch.randint(
+                    low=min_in_degree,
+                    high=autoregressive_features,
+                    size=[out_features],
+                    dtype=torch.long,
+                )
             else:
                 max_ = max(1, autoregressive_features - 1)
                 min_ = min(1, autoregressive_features - 1)
@@ -54,7 +80,7 @@ class MaskedLinear(nn.Linear):
 
     def forward(self, x):
         return F.linear(x, self.weight * self.mask, self.bias)
-    
+
     # def tile(self, x, n):
     #     if not is_positive_int(n):
     #         raise TypeError("Argument 'n' must be a positive integer.")
@@ -73,7 +99,16 @@ class MaskedFeedforwardBlock(nn.Module):
     the number of input features.
     """
 
-    def __init__(self, in_degrees, autoregressive_features, context_features=None, random_mask=False, activation=F.relu, dropout_probability=0.0, use_batch_norm=False):
+    def __init__(
+        self,
+        in_degrees,
+        autoregressive_features,
+        context_features=None,
+        random_mask=False,
+        activation=F.relu,
+        dropout_probability=0.0,
+        use_batch_norm=False,
+    ):
         super().__init__()
         features = len(in_degrees)
 
@@ -87,7 +122,13 @@ class MaskedFeedforwardBlock(nn.Module):
             raise NotImplementedError()
 
         # Masked linear.
-        self.linear = MaskedLinear(in_degrees=in_degrees, out_features=features, autoregressive_features=autoregressive_features, random_mask=random_mask, is_output=False)
+        self.linear = MaskedLinear(
+            in_degrees=in_degrees,
+            out_features=features,
+            autoregressive_features=autoregressive_features,
+            random_mask=random_mask,
+            is_output=False,
+        )
         self.degrees = self.linear.degrees
 
         # Activation and dropout.
@@ -133,15 +174,32 @@ class MaskedResidualBlock(nn.Module):
         # Batch norm.
         self.use_batch_norm = use_batch_norm
         if use_batch_norm:
-            self.batch_norm_layers = nn.ModuleList([nn.BatchNorm1d(features, eps=1e-3) for _ in range(2)])
+            self.batch_norm_layers = nn.ModuleList(
+                [nn.BatchNorm1d(features, eps=1e-3) for _ in range(2)]
+            )
 
         # Masked linear.
-        linear_0 = MaskedLinear(in_degrees=in_degrees, out_features=features, autoregressive_features=autoregressive_features, random_mask=False, is_output=False)
-        linear_1 = MaskedLinear(in_degrees=linear_0.degrees, out_features=features, autoregressive_features=autoregressive_features, random_mask=False, is_output=False)
+        linear_0 = MaskedLinear(
+            in_degrees=in_degrees,
+            out_features=features,
+            autoregressive_features=autoregressive_features,
+            random_mask=False,
+            is_output=False,
+        )
+        linear_1 = MaskedLinear(
+            in_degrees=linear_0.degrees,
+            out_features=features,
+            autoregressive_features=autoregressive_features,
+            random_mask=False,
+            is_output=False,
+        )
         self.linear_layers = nn.ModuleList([linear_0, linear_1])
         self.degrees = linear_1.degrees
         if torch.all(self.degrees >= in_degrees).item() != 1:
-            raise RuntimeError("In a masked residual block, the output degrees can't be" " less than the corresponding input degrees.")
+            raise RuntimeError(
+                "In a masked residual block, the output degrees can't be"
+                " less than the corresponding input degrees."
+            )
 
         # Activation and dropout
         self.activation = activation
@@ -194,7 +252,11 @@ class MADE(nn.Module):
 
         # Initial layer.
         self.initial_layer = MaskedLinear(
-            in_degrees=_get_input_degrees(features), out_features=hidden_features, autoregressive_features=features, random_mask=random_mask, is_output=False
+            in_degrees=_get_input_degrees(features),
+            out_features=hidden_features,
+            autoregressive_features=features,
+            random_mask=random_mask,
+            is_output=False,
         )
 
         if context_features is not None:
@@ -224,7 +286,11 @@ class MADE(nn.Module):
 
         # Final layer.
         self.final_layer = MaskedLinear(
-            in_degrees=prev_out_degrees, out_features=features * output_multiplier, autoregressive_features=features, random_mask=random_mask, is_output=True
+            in_degrees=prev_out_degrees,
+            out_features=features * output_multiplier,
+            autoregressive_features=features,
+            random_mask=random_mask,
+            is_output=True,
         )
 
     def forward(self, inputs, context=None):

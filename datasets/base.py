@@ -36,49 +36,78 @@ class BaseSimulator:
     def log_density(self, x, parameters=None):
         raise IntractableLikelihoodError
 
-    def load_dataset(self, train, dataset_dir, numpy=False, limit_samplesize=None, true_param_id=0, joint_score=False, ood=False, paramscan=False, run=0):
+    def load_dataset(
+        self,
+        train,
+        dataset_dir,
+        numpy=False,
+        limit_samplesize=None,
+        true_param_id=0,
+        joint_score=False,
+        ood=False,
+        paramscan=False,
+        run=0,
+    ):
         if joint_score:
-            raise NotImplementedError("SCANDAL training not implemented for this dataset")
+            raise NotImplementedError(
+                "SCANDAL training not implemented for this dataset"
+            )
         if ood and not os.path.exists("{}/x_ood.npy".format(dataset_dir)):
             raise DatasetNotAvailableError
 
         # Download missing data
         self._download(dataset_dir)
 
-        tag = "train" if train else "ood" if ood else "paramscan" if paramscan else "test"
+        tag = (
+            "train" if train else "ood" if ood else "paramscan" if paramscan else "test"
+        )
         param_label = ""
         if not train and true_param_id and true_param_id > 0:
             param_label = true_param_id
         run_label = "_run{}".format(run) if run > 0 else ""
-                            
+
         if self.parameter_dim() is not None:
-            params = np.load("{}/theta_{}{}{}.npy".format(dataset_dir, tag, param_label, run_label))
+            params = np.load(
+                "{}/theta_{}{}{}.npy".format(dataset_dir, tag, param_label, run_label)
+            )
         else:
             params = np.ones(limit_samplesize)
-            
-        path_to_data = r"{}/x_{}{}{}.npy".format(dataset_dir, tag, param_label, run_label)
+
+        path_to_data = r"{}/x_{}{}{}.npy".format(
+            dataset_dir, tag, param_label, run_label
+        )
         if os.path.exists(path_to_data):
             # print('path_to_data ',path_to_data )
             x = np.load(os.path.normpath(path_to_data))
             if limit_samplesize is not None:
-                logger.info("Only using %s of %s available samples", limit_samplesize, x.shape[0])
+                logger.info(
+                    "Only using %s of %s available samples",
+                    limit_samplesize,
+                    x.shape[0],
+                )
                 x = x[:limit_samplesize]
                 params = params[:limit_samplesize]
         else:
             if not os.path.exists(r"{}".format(dataset_dir)):
                 os.makedirs(r"{}".format(dataset_dir))
-            
+
             if limit_samplesize is not None:
                 if train:
-                    logger.info("Sampling and saving %s samples, 10 percent for evaluation", limit_samplesize)
-                    x = self.sample(limit_samplesize, parameters=params, mode='numpy')
-                    x_save_path = r"{}/{}.npy".format(dataset_dir, 'x_train')
-                    np.save(os.path.normpath(x_save_path),x)
-                else:        
-                    x = self.sample(int(np.ceil(limit_samplesize/10)), parameters=params)
-                    x_save_path = r"{}/{}.npy".format(dataset_dir, 'x_test')
-                    np.save(os.path.normpath(x_save_path),x)                
-            else: logger.info('specify sample size!')
+                    logger.info(
+                        "Sampling and saving %s samples, 10 percent for evaluation",
+                        limit_samplesize,
+                    )
+                    x = self.sample(limit_samplesize, parameters=params, mode="numpy")
+                    x_save_path = r"{}/{}.npy".format(dataset_dir, "x_train")
+                    np.save(os.path.normpath(x_save_path), x)
+                else:
+                    x = self.sample(
+                        int(np.ceil(limit_samplesize / 10)), parameters=params
+                    )
+                    x_save_path = r"{}/{}.npy".format(dataset_dir, "x_test")
+                    np.save(os.path.normpath(x_save_path), x)
+            else:
+                logger.info("specify sample size!")
 
         if numpy:
             return x, params
@@ -107,7 +136,9 @@ class BaseSimulator:
             raise NotImplementedError
 
         each = np.linspace(-1.0, 1.0, resolution)
-        each_grid = np.meshgrid(*[each for _ in range(self.parameter_dim())], indexing="ij")
+        each_grid = np.meshgrid(
+            *[each for _ in range(self.parameter_dim())], indexing="ij"
+        )
         each_grid = [x.flatten() for x in each_grid]
         grid = np.vstack(each_grid).T
         return grid

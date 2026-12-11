@@ -10,11 +10,11 @@ from torch.utils.data import Dataset
 
 def _cartesian_to_spherical(inputs_):
     # Calculate hyperspherical coordinates one by one
-    dim = inputs_.shape[1]-1
+    dim = inputs_.shape[1] - 1
     inputs = torch.from_numpy(inputs_)
     phis = []
     for i in range(dim):
-        r_ = 1 #torch.sum(inputs[:, i : dim + 1] ** 2, dim=1) ** 0.5
+        r_ = 1  # torch.sum(inputs[:, i : dim + 1] ** 2, dim=1) ** 0.5
         phi_ = torch.acos(inputs[:, i] / r_)
 
         # The cartesian -> spherical transformation is not unique when inputs_i to inputs_n are all zero
@@ -44,8 +44,10 @@ def _cartesian_to_spherical(inputs_):
     # Special case for last component, see https://en.wikipedia.org/wiki/N-sphere#Spherical_coordinates
     # import pdb
     # pdb.set_trace()
-    phis[-1] = torch.where(inputs[:, dim] < 0.0, 2.0 * np.pi - phis[-1][:, 0], phis[-1][:, 0]).view((-1, 1))
-    
+    phis[-1] = torch.where(
+        inputs[:, dim] < 0.0, 2.0 * np.pi - phis[-1][:, 0], phis[-1][:, 0]
+    ).view((-1, 1))
+
     # Rescale                                                                      - self.azimuthal_offset
     # phis = [-1.0 + 2.0 * phi / np.pi if i < dim - 1 else -1.0 + torch.remainder(phi , 2.0 * np.pi) / np.pi for i, phi in enumerate(phis)]
 
@@ -56,7 +58,7 @@ def _cartesian_to_spherical(inputs_):
 
     # Combine
     # others = inputs[:, dim + 1 :]
-    outputs = torch.cat(phis, dim=1) #+ [dr, others]
+    outputs = torch.cat(phis, dim=1)  # + [dr, others]
     # outputs = torch.cat(phis + [dr, others], dim=1)
 
     return outputs.numpy()
@@ -106,7 +108,7 @@ def download_file_from_google_drive(id, dest):
 
 
 class NumpyDataset(Dataset):
-    """ Dataset for numpy arrays with explicit memmap support """
+    """Dataset for numpy arrays with explicit memmap support"""
 
     def __init__(self, *arrays, **kwargs):
 
@@ -148,7 +150,7 @@ class NumpyDataset(Dataset):
 
     @staticmethod
     def _load_array_from_file(filename, memmap_threshold_gb=None):
-        filesize_gb = os.stat(filename).st_size / 1.0 * 1024 ** 3
+        filesize_gb = os.stat(filename).st_size / 1.0 * 1024**3
         if memmap_threshold_gb is None or filesize_gb <= memmap_threshold_gb:
             data = np.load(filename)
         else:
@@ -158,6 +160,7 @@ class NumpyDataset(Dataset):
             data = data.reshape(-1, 1)
 
         return data
+
 
 class NumpyValidationSet(Dataset):
     def __init__(self, x, transform=None):
@@ -173,6 +176,7 @@ class NumpyValidationSet(Dataset):
 
     def __len__(self):
         return self.x.shape[0]
+
 
 class LabelledImageDataset(Dataset):
     def __init__(self, x, y, transform=None):
@@ -191,9 +195,12 @@ class LabelledImageDataset(Dataset):
 
     def __len__(self):
         return self.x.shape[0]
-    
+
+
 import logging
+
 logger = logging.getLogger(__name__)
+
 
 class UnlabelledImageDataset(Dataset):
     def __init__(self, array, transform=None):
@@ -201,8 +208,8 @@ class UnlabelledImageDataset(Dataset):
         self.data = torch.from_numpy(array)
 
     def __getitem__(self, index):
-        img = self.data[index, ...] 
-        #logger.info('img with index %s',index)
+        img = self.data[index, ...]
+        # logger.info('img with index %s',index)
         if self.transform is not None:
             img = self.transform(img)
         return img, torch.tensor([0.0])
@@ -212,9 +219,17 @@ class UnlabelledImageDataset(Dataset):
 
 
 class CSVLabelledImageDataset(Dataset):
-    """ Based on https://pytorch.org/tutorials/beginner/data_loading_tutorial.html """
+    """Based on https://pytorch.org/tutorials/beginner/data_loading_tutorial.html"""
 
-    def __init__(self, csv_file, root_dir, label_key, filename_key, image_transform=None, label_transform=None):
+    def __init__(
+        self,
+        csv_file,
+        root_dir,
+        label_key,
+        filename_key,
+        image_transform=None,
+        label_transform=None,
+    ):
         """
         Args:
             csv_file (string): Path to the csv file with annotations.
@@ -251,7 +266,7 @@ class CSVLabelledImageDataset(Dataset):
 class Preprocess:
     def __init__(self, num_bits):
         self.num_bits = num_bits
-        self.num_bins = 2 ** self.num_bits
+        self.num_bins = 2**self.num_bits
 
     def __call__(self, img):
         if img.dtype == torch.uint8:
@@ -260,7 +275,9 @@ class Preprocess:
             img = img * 255.0  # [0,1] -> [0,255]
 
         if self.num_bits != 8:
-            img = torch.floor(img / 2 ** (8 - self.num_bits))  # [0, 255] -> [0, num_bins - 1]
+            img = torch.floor(
+                img / 2 ** (8 - self.num_bits)
+            )  # [0, 255] -> [0, num_bins - 1]
 
         # Uniform dequantization.
         img = img + torch.rand_like(img)

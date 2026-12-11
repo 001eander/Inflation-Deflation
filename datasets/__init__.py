@@ -14,27 +14,57 @@ from .utils import NumpyDataset
 logger = logging.getLogger(__name__)
 
 
-SIMULATORS = ["hyperboloid", "torus","sphere", "swiss_roll", "thin_spiral", "two_thin_spirals", "spheroid", "stiefel"]
+SIMULATORS = [
+    "hyperboloid",
+    "torus",
+    "sphere",
+    "swiss_roll",
+    "thin_spiral",
+    "two_thin_spirals",
+    "spheroid",
+    "stiefel",
+]
 
 
 def load_simulator(args):
     assert args.dataset in SIMULATORS
     if args.dataset == "torus":
-        simulator = TorusSimulator(latent_distribution=args.latent_distribution,noise_type=args.noise_type)
+        simulator = TorusSimulator(
+            latent_distribution=args.latent_distribution, noise_type=args.noise_type
+        )
     elif args.dataset == "hyperboloid":
-        simulator = HyperboloidSimulator(latent_distribution=args.latent_distribution,noise_type=args.noise_type)
-    elif args.dataset == "thin_spiral":    
-        simulator = ThinSpiralSimulator(latent_distribution=args.latent_distribution,noise_type=args.noise_type)
-    elif args.dataset == "swiss_roll":    
-        simulator = SwissRollSimulator(epsilon=args.sig2, latent_distribution=args.latent_distribution,noise_type=args.noise_type)
+        simulator = HyperboloidSimulator(
+            latent_distribution=args.latent_distribution, noise_type=args.noise_type
+        )
+    elif args.dataset == "thin_spiral":
+        simulator = ThinSpiralSimulator(
+            latent_distribution=args.latent_distribution, noise_type=args.noise_type
+        )
+    elif args.dataset == "swiss_roll":
+        simulator = SwissRollSimulator(
+            epsilon=args.sig2,
+            latent_distribution=args.latent_distribution,
+            noise_type=args.noise_type,
+        )
     elif args.dataset == "von_Mises_circle":
-        simulator = VonMisesSimulator(args.truelatentdim, args.datadim, epsilon=args.sig2)
+        simulator = VonMisesSimulator(
+            args.truelatentdim, args.datadim, epsilon=args.sig2
+        )
     elif args.dataset == "sphere":
-        simulator = SphereSimulator(kappa=6.0,epsilon=0.,latent_distribution=args.latent_distribution,noise_type=args.noise_type)
+        simulator = SphereSimulator(
+            kappa=6.0,
+            epsilon=0.0,
+            latent_distribution=args.latent_distribution,
+            noise_type=args.noise_type,
+        )
     elif args.dataset == "spheroid":
-        simulator = SpheRoidSimulator(latent_distribution=args.latent_distribution,noise_type=args.noise_type)
+        simulator = SpheRoidSimulator(
+            latent_distribution=args.latent_distribution, noise_type=args.noise_type
+        )
     elif args.dataset == "stiefel":
-        simulator = StiefelSimulator(latent_distribution=args.latent_distribution,noise_type=args.noise_type)
+        simulator = StiefelSimulator(
+            latent_distribution=args.latent_distribution, noise_type=args.noise_type
+        )
     else:
         raise ValueError("Unknown dataset {}".format(args.dataset))
 
