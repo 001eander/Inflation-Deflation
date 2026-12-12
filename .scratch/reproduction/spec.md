@@ -96,7 +96,7 @@ Status: ready-for-agent
 
 ## Further Notes
 
-- 论文：Horvat & Pfister, “Density estimation on low-dimensional manifolds: an inflation-deflation approach”, arXiv:2105.12152v3。目标设置对应论文 Fig. 5 第 2 行（sphere / correlated）：NID 0.00231、IID 0.01257、FOM 0.01127，最优 NID 密度标注 σ²=0.001。
+- 论文：Horvat & Pfister, “Density estimation on low-dimensional manifolds: an inflation-deflation approach”, arXiv:2105.12152v3。目标设置对应论文 Fig. 5 第 2 行（sphere / correlated）：NID 0.00231、IID 0.01257、FOM 0.01127，最优 NID 密度标注 σ²=0.001。论文原文、逐页图片与文本见 `docs/ref/`。
 - 预期现象：KS–σ² 呈 U 形；NID 在较大 σ² 下仍保持低 KS，IID 先退化；σ²→0 时 KS 升高（零测度支撑）；σ²=0 作为对照预期 KS≈1。
 - 成本估计：55 次训练；单次 20–30 分钟时约 55–80 GPU-hours；20 个 worker 下主批次约 2–4 小时，pilot 另需约 30–60 分钟。实际耗时以 pilot 测量为准。
 - 提交前会把最终脚本与 `bsub` 命令交给用户确认；这是项目级硬性要求。

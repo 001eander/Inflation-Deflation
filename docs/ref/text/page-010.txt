@@ -1,0 +1,54 @@
+                                             H ORVAT AND P FISTER
+
+
+
+
+latent variables u and v differently, and thus having a product of two different measures as reference
+measure, biases the flow to learn this product form. A further interesting future direction would be
+to make this bias more explicit by constructing a flow for which the Jacobian determinant is in such
+a product form as well.
+     In Brehmer and Cranmer, 2020, the generating chart f : Rd → RD is learned simultaneously
+with p∗ (x). They first transform x using a usual flow on RD , and then project to the first d com-
+ponents which is their proposal for f −1 . They then use another flow to learn the latent density πu .
+To avoid calculating the Gram determinant of f , which is computationally expensive especially for
+D  d, they propose to train the parameters of f using the mean squared error while updating the
+parameters of πu using maximum likelihood. They call the former manifold learning phase and the
+latter density learning phase. Different learning schemes (alternating and sequential) are proposed
+to ensure that f encodes the manifold and π captures the density. For the alternating scheme, they
+alternate for every epoch between a manifold training phase (updating the parameters of f ), and the
+density training phase (updating the parameters for learning πu ). The experiments conducted by
+Brehmer and Cranmer, 2020 seem to verify that, indeed, p∗ (x) is learned exactly. Nevertheless, the
+ad-hoc training procedures without a unified maximum likelihood objective requires some further
+experimental verification.3
+     State-of-the-art methods for image generation based on NF dequantizes the training data as a
+preprocessing step, see e.g. Kingma and Dhariwal, 2018. This dequantization is essentially an
+inflation of the data-manifold and is typically based on uniform noise. For images, it is generally
+assumed that D  d, and thus a dequantization based on Gaussian noise allows us to interpret the
+dequantization as a thickening of the data-manifold in the normal direction.
+
+5. Results
+We have three goals in this section: first, we numerically confirm the scaling factor in equation
+(10) for different manifolds. Second, we verify that Gaussian noise can be used to approximate a
+Gaussian noise restricted to the normal space. Third, we numerically test the bounds for σ 2 derived
+in Section 3.3. For training details, we refer to Appendix B.2. The code for our experiments can be
+found on https://github.com/chrvt/Inflation-Deflation.
+    The standard procedure for our experiments and for evaluating the learned density is the fol-
+lowing:
+
+0. Data generation: We sample latent variables u ∼ πu (u) for a given πu (u), and generate points
+   x on the manifold using a mapping f , i.e. x = f (u).
+
+1. Inflation: We add noise ε to x, x̃ = x + ε, either in the normal space Nx or in the full ambient
+   space. As an acronym for our inflation-deflation method we use ID. In particular, when the
+   inflation is performed in the normal space, we call the method Normal Inflation Deflation (NID)
+   and when the inflation is isotropic, we call it Isotropic Inflation Deflation (IID).
+
+2. Training: We learn the inflated distribution, i.e. qσ (x̃) in case of isotropic noise or qn (x̃) in case
+   of normal noise, using a Block Neural Autoregressive Flow (BNAF) introduced in De Cao et al.
+   (2020).
+
+ 3. We further motivate this requirement in Appendix B.4.
+
+
+                                                        10
+

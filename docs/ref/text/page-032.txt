@@ -1,0 +1,14 @@
+                                      H ORVAT AND P FISTER
+
+
+
+
+Figure 9: Columns A and B: Target density in data (A ) and latent space (B ) for various manifolds
+and different latent distributions. Column C: Best learned density using our method with NID.
+Column D: Best learned density using our method with IID. Column D: Learned density using
+FOM.
+
+
+
+                                               32
+

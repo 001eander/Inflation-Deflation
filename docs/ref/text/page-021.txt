@@ -1,0 +1,43 @@
+ D ENSITY ESTIMATION ON LOW- DIMENSIONAL MANIFOLDS : AN INFLATION - DEFLATION APPROACH
+
+
+
+
+Figure 7: A: Learned latent density using NID (orange) on top of target latent density (blue). B:
+Learned latent density using IID (orange) on top of target latent density (blue). C: KS vs. σ 2 plot
+for IID and NID (we used 3 seeds for the error bars) with the KS value of FOM as horizontal line.
+Table in C: Optimal KS values for the different models (best, i.e. lowest, in bold). Vertical Lines
+in C: Lower and upper bound (see point 5. of the standard procedure).
+
+
+from the training set only. For the IID, we preprocess the training set by adding Gaussian noise
+with σ 2 = 0.1 to the 8-bit images.9 For the M−flow, we leave the training set unaltered. Though,
+we did not find this preprocessing (or the absence of it) to have a significant impact on the log-
+likelihoods for both methods. We refer to Appendix B.3 for more training details and additional
+plots for different preprocessing protocols.
+    In Figure 8, we want to highlight two interesting observations. First, the log-likelihoods of
+digits other than 1 are not significantly different using the IID or M−flow method for OOD. One
+can see this by comparing the area of intersection of the digit 1 density (orange) with the other
+digits (other colors). The greater this area, the more out of distribution examples (in this case
+MNIST digits other than 1) would be classified as digit 1 when using a naive classifier based on an
+adhoc log-likelihood threshold. This area is ≈ 0.07 for both methods. Our second observation is
+that the absolute log-likehood values differ substantially. As both method try to esitmate the density
+p∗ (x) supported on a low-dimensional manifold, we would have expected similar log-likelihood
+values. The fact that these values are several magnitudes apart, together with the observation that
+an inflation is not strictly necessary using an NF to learn the data-density (see Figure 12 in Section
+B.3.1), indicate that the MNIST digit 1 images do not strictly lie on a low-dimensional manifold
+embedded in RD , D = 784. In such a case, the M−flow would still try to fit the training set onto
+a manifold which may lead to overfitting and unforeseeable log-likelihood values when evaluating
+on a test set. In contrast, the IID method is by construction robust to overfitting as the addition of
+isotropic noise leads to similar log-likelihood values in the vicinity of the data-manifold.
+    Finally, we want to revisit our remark on the computational complexity of the M−flow, see
+Section 2 . To evaluate the density using the M−flow, one needs to calculate the Gram determinant
+which has a computational complexity of O(d2 D) + O(d3 ).10 Indeed, to evaluate 1000 digits using
+a batch size of 1, the M−flow needs about 17.5 hours. For the same amount, the inflation-deflation
+methods needs less than 10 seconds.
+ 9. Note that this is different to the usual uniform dequantization performed on images.
+10. The necessary Jacobian is computed using automatic differentiation.
+
+
+                                                          21
+

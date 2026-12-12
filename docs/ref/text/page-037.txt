@@ -1,0 +1,56 @@
+ D ENSITY ESTIMATION ON LOW- DIMENSIONAL MANIFOLDS : AN INFLATION - DEFLATION APPROACH
+
+
+
+
+Chin-Wei Huang, David Krueger, Alexandre Lacoste, and Aaron Courville. Neural autoregres-
+  sive flows. volume 80 of Proceedings of Machine Learning Research, pages 2078–2087, Stock-
+  holmsmässan, Stockholm Sweden, 10–15 Jul 2018. PMLR.
+
+Chin-Wei Huang, Laurent Dinh, and Aaron Courville. Augmented normalizing flows: Bridging
+  the gap between generative flows and latent variable models. arXiv preprint arXiv:2002.07101,
+  2020.
+
+Hyeongju Kim, Hyeonseung Lee, Woo Hyun Kang, Joun Yeop Lee, and Nam Soo Kim. Softflow:
+  Probabilistic framework for normalizing flow on manifolds. Advances in Neural Information
+  Processing Systems, 33, 2020.
+
+Diederik P Kingma and Prafulla Dhariwal. Glow: Generative flow with invertible 1x1 convolutions.
+  arXiv preprint arXiv:1807.03039, 2018.
+
+Y. Lecun, L. Bottou, Y. Bengio, and P. Haffner. Gradient-based learning applied to document
+  recognition. Proceedings of the IEEE, 86(11):2278–2324, 1998. doi: 10.1109/5.726791.
+
+J.M. Lee. Introduction to Riemannian Manifolds. Graduate Texts in Mathematics. Springer Inter-
+  national Publishing, 2019.
+
+Ilya Loshchilov and Frank Hutter. Sgdr: Stochastic gradient descent with warm restarts. arXiv
+   preprint arXiv:1608.03983, 2016.
+
+Ilya Loshchilov and Frank Hutter.     Decoupled weight decay regularization.     arXiv preprint
+   arXiv:1711.05101, 2017.
+
+Aaron Lou, Derek Lim, Isay Katsman, Leo Huang, Qingxuan Jiang, Ser-Nam Lim, and Christopher
+  De Sa. Neural manifold ordinary differential equations. arXiv preprint arXiv:2006.10254, 2020.
+
+Emile Mathieu and Maximilian Nickel. Riemannian continuous normalizing flows. arXiv preprint
+ arXiv:2006.10605, 2020.
+
+Danilo Rezende and Shakir Mohamed. Variational inference with normalizing flows. In Interna-
+  tional Conference on Machine Learning, pages 1530–1538. PMLR, 2015.
+
+Danilo Jimenez Rezende, George Papamakarios, Sébastien Racaniere, Michael Albergo, Gurtej
+  Kanwar, Phiala Shanahan, and Kyle Cranmer. Normalizing flows on tori and spheres. In Inter-
+  national Conference on Machine Learning, pages 8083–8092. PMLR, 2020.
+
+Han Zhang, Xi Gao, Jacob Unterman, and Tom Arodz. Approximation capabilities of neural
+  ODEs and invertible residual networks. In Hal Daumé III and Aarti Singh, editors, Proceed-
+  ings of the 37th International Conference on Machine Learning, volume 119 of Proceedings
+  of Machine Learning Research, pages 11086–11095. PMLR, 13–18 Jul 2020. URL https:
+  //proceedings.mlr.press/v119/zhang20h.html.
+
+
+
+
+                                              37
+

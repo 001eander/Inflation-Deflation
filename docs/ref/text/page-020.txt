@@ -1,0 +1,55 @@
+                                               H ORVAT AND P FISTER
+
+
+
+
+5.3 Density estimation on SO(2)
+Finally, we consider the manifold consisting of orthonormal k−frames in Rn ,
+                              n                                             o
+                       Sn,k := V := [v1 , . . . , vk ] ∈ Rn×k s.t. V T V = 1 ,                                        (14)
+
+the Stiefel manifold. The dimension of this manifold is nk−(k+1)k/2. We consider the special case
+where n = k = 2 in the following. Then, S2,2 is the orthogonal group SO(2) with dim(S2,2 ) = 1.
+We can represent an element in SO(2) as 2 orthogonal vectors on the unit circle embedded in R2 .
+Therefore, as latent distribution πu , we consider a mixture of 1-dimensional von Mises distributions
+πu , and sample an element in [x, x⊥ ] ∈ SO(2) as follows:
+
+1. we sample u ∼ πu (u),
+
+2. set x = (cos(u), sin(u))T ,
+
+3. rotate x and set x⊥ = (− sin(u), cos(u))T .
+
+Finally, we concatenate x and x⊥ to a single vector in R4 and learn the corresponding density using
+an NF, see Appendix B.2 and B.2.1 for the training details and exact latent densities, respectively.
+    In Figure 7, we plot the induced latent distributions (see point 4. of the standard procedure)
+using NID and IID (with the σ 2 corresponding to the best KS value) on top of the true latent dis-
+tribution (Figures A and B). In Figure C, we show how the KS-statistics depends on σ 2 using IID,
+NID, and the FOM baseline.
+    Both, the NID and IID match the target distribution except at the peaks and some valleys of πu .
+The estimate using IID is smoother, however, note that the KS-statistics does not account for the
+smoothness of the estimate. Indeed, an estimate using NID with e.g. σ 2 = 0.01 yields a similar
+smooth curve as the IID (see Figure 11 in Appendix B.3.1).
+Surprisingly, the optimal KS value for IID is slightly better than the one for NID, both outperforming
+FOM (using a simple Gaussian-Kernel Density Estimate). However, NID always allows for a greater
+range of σ 2 compared to IID, as expected.
+
+5.4 Density estimation on MNIST
+Finally, we end this section with an application on the handwritten digit dataset MNIST, Lecun
+et al. (1998). The manifold hypothesis states that real-world data, such as images, can be described
+by a few key features only, thus populating a low-dimensional manifold in the high-dimensional
+embedding space.
+     To estimate the density of e.g. digit 1 images, both the inflation-deflation method and the
+M−flow need to know the manifold dimensionality d.8 Estimating this intrinsic dimensionality
+d is an active research area, see e.g. Hein and Audibert (2005) and Facco et al. (2017). For instance,
+Hein and Audibert (2005) estimate the intrinsic dimensionality of MNIST digit 1 to be roughly 8.
+     We test the utility of learned digit 1 likelihoods for out of distribution detection (OOD) using IID
+(isotropic inflation-deflation) and the M−flow. In Figure 8, we show the log-likelihood densities
+(estimated using kernel density estimation) on the MNIST test set after training on digit 1 images
+ 8. Note that the inflation-deflation method does only need to know the dimensionality d for the right scaling factor during
+    testing. The M−flow, however, needs to know d for training. In exchange, the M−flow learns a low-dimensional
+    representation which the inflation-deflation method does not.
+
+
+                                                            20
+

@@ -1,0 +1,68 @@
+                                           H ORVAT AND P FISTER
+
+
+
+
+with covariance matrix Σ ∈ RD×D where for Σ = σ 2 I we have that limσ→0 pΣ (x̃) = p̄(x̃).
+Assume x̃ = x for some x ∈ X . We Taylor expand f (u) around u0 = f −1 (x) up to first order,
+
+                                   f (u) ≈ f (u0 ) + Jf (u0 )(u − u0 ),                               (33)
+
+and πu (u) up to second order,
+
+                                                         1
+                πu (u) ≈ πu (u0 ) + πu (u0 )0 (u − u0 ) + (u − u0 )T πu00 (u0 )(u − u0 ).             (34)
+                                                         2
+
+where πu (u0 )0 denotes the gradient and πu00 (u0 ) the Hessian of π evaluated at u0 , thus πu (u0 )0 ∈ Rd
+and πu00 (u0 ) ∈ Rd×d . Then, we can approximate pΣ (x) as follows:
+                                        Z                                            
+                              1                       1         T T −1
+              pΣ (x) ≈ p                    exp − (u − u0 ) Jf Σ Jf (u − u0 ) ·
+                         (2π)D det(Σ) U               2
+                                                                                        
+                                     0      T             1           T 00
+                       · πu (u0 ) + πu (u0 ) (u − u0 ) + (u − u0 ) πu (u0 )(u − u0 ) dz.               (35)
+                                                          2
+
+Now define Σ̂−1 = JfT Σ−1 Jf . Then,
+                      q
+                       det(Σ̂)        Z                                                
+                                                  1              1         T −1
+       pΣ (x) ≈ p                          q                exp − (u − u0 ) Σ̂ (u − u0 ) ·
+                 (2π)D−d det(Σ)        U                         2
+                                            (2π)d det(Σ̂)
+                                                     1
+                 · (πu (u0 ) + πu0 (u0 )T (u − u0 ) + (u − u0 )T πu00 (u0 )(u − u0 ))dz.              (36)
+                                                     2
+Thus, we can exploit the Gaussian in U-space and get
+                          q
+                            det(Σ̂)                1 
+                                        (πu (u0 ) + E (u − u0 )T πu00 (u0 )(u − u0 ) )
+                                                                                    
+            pΣ (x) ≈ p
+                        (2π)D−d det(Σ)             2
+                          q
+                            det(Σ̂)                1
+                   =p                   (πu (u0 ) + ||πu00 (u0 ) Σ̂||+ ),                             (37)
+                        (2π)D−d det(Σ)             2
+
+where stands for the elementwise multiplication and ||A||+ = di,j=1 Aij for a Rd × Rd matrix
+                                                                  P
+A.
+   For the special case where Σ = σ 2 ID , we can simplify this expression by exploiting that
+
+                                 q
+                                  det(Σ̂)        1        σ −D
+                            p               =     D−d
+                                                          p
+                             (2π)D−d det(Σ)   (2π) 2 σ −d det Gf
+                                                       1
+                                            =        D−d p       .                                    (38)
+                                                   2
+                                              (2πσ ) 2    det Gf
+
+Thus, in total, we get for this special choice of Σ
+
+                                                      26
+

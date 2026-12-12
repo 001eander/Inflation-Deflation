@@ -1,0 +1,63 @@
+ D ENSITY ESTIMATION ON LOW- DIMENSIONAL MANIFOLDS : AN INFLATION - DEFLATION APPROACH
+
+
+
+
+Theorem 4 Let X be a d−dimensional, C 2 manifold. For each x ∈ X , let qn (·|x) denote a con-
+tinuous distribution with support Nq(·|x) in the normal space of x, i.e. Nq(·|x) ⊆ Nx , such that
+x ∈ Nq(·|x) . Further, assume that the prior of the inflated random variable X̃ = X + En is factor-
+ized. If X is Q−normally reachable where Q := {qn (·|x)}x∈X , then for all x ∈ X it holds that
+qn (x) = p∗ (x)qn (x|x), thus
+                                                     qn (x)
+                                         p∗ (x) =            .                                 (10)
+                                                    qn (x|x)
+
+    The proof can be found in Appendix A.1. As a consequence of theorem 4 , if the density qn (x̃)
+can be learned exactly using a single NF (which is e.g. the case whenever the inflated space X̃ is
+diffeomorphic to RD and the NF is sufficiently expressive), the true density p∗ (x) can be retrieved
+exactly.
+
+Proposition 5 With the assumptions from theorem 4 , if the inflation is such that Xe is diffeomor-
+phic to RD , then qn (x̃) can be learned exactly using a single NF denoted as F , i.e. qn (x̃) =
+                      1
+(det GF (F −1 (x̃)))− 2 N (F −1 (x̃); 0, 1). Then, using equation (10) the true density p∗ (x) can be
+calculated exactly.
+
+Remark 6 It is important to note that the density qn is with respect to the Euclidean metric because
+this ensures that we can learn it using an NF. If we consider the density with respect to the product
+metric on Xe denoted as qn⊗ , we can’t use a standard NF to learn it. However, we prove in the
+Appendix A.3 that with the assumptions ofStheorem 4 , we have that qn⊗ (x̃) = p∗ (x)qn (x̃|x) which
+is based on the fact that Xe isomorphic to x∈X {x} × Nqn (·|x) up to set of measure 0.
+
+3.3 Gaussian noise as normal noise and the choice of σ 2
+Our proposed method depends on three critical points. First, we need to be able to sample in the
+normal space of X . Second, we need to determine the magnitude and type of noise. Third, we need
+to make sure that the conditions of theorem 4 are fulfilled. We address (partially) those three points.
+
+1. We show that for an increasing embedding dimension D, a full Gaussian noise is an increas-
+ingly good approximation for a Gaussian noise restricted to the normal space if we keep d fixed.
+For that, consider E = Et + En , E ∼ N (0, σ 2 ID ). Then, the  expected2absolute
+                                                                                  squared
+                                                                                          error2when
+                                                                                       2
+                                                                          
+approximating normal noise with full Gaussian noise is E ||E − En ||2 = E ||Et ||2 = dσ . The
+expected relative squared error is therefore
+
+                       ||E − En ||22        ||Et ||22
+                                                          2 
+                                                                σ            d
+                   E             2     =E           2   = dE         2 =                          (11)
+                          ||En ||2          ||En ||2          ||En ||2   D−d−2
+                                            2
+because Et and En are independent and ||Eσ ||2 follows a inverse χ2 −distribution with D − d degrees
+                                          n 2
+of freedom and therefore its expectation is 1/(D − d − 2). Thus, for increasing D while keeping
+d fixed, Gaussian noise will be increasingly a better approximation for a Gaussian in the normal
+space. We denote the inflated density with Gaussian noise by qσ (x̃) in the following.
+
+2. The inflation must not garble the manifold too much. For instance, adding Gaussian noise
+with magnitude σ ≥ r to S 1 will blur the circle. Since the curvature of the circle is 1/r, intuitively,
+
+                                                   7
+

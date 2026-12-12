@@ -1,0 +1,54 @@
+                                                        Density estimation on low-dimensional manifolds: an
+                                                                     inflation-deflation approach
+
+                                        Christian Horvat                                                              CHRISTIAN . HORVAT @ UNIBE . CH
+                                        Department of Physiology
+                                        University of Bern
+                                        Bern, Switzerland
+                                        Jean-Pascal Pfister                                                         JEANPASCAL . PFISTER @ UNIBE . CH
+
+
+
+
+arXiv:2105.12152v3 [cs.LG] 1 Feb 2022
+                                        Department of Physiology
+                                        University of Bern
+                                        Bern, Switzerland
+
+
+                                                                                           Abstract
+                                              Normalizing Flows (NFs) are universal density estimators based on Neural Networks. However,
+                                              this universality is limited: the density’s support needs to be diffeomorphic to a Euclidean space. In
+                                              this paper, we propose a novel method to overcome this limitation without sacrificing universality.
+                                              The proposed method inflates the data manifold by adding noise in the normal space, trains an
+                                              NF on this inflated manifold, and, finally, deflates the learned density. Our main result provides
+                                              sufficient conditions on the manifold and the specific choice of noise under which the corresponding
+                                              estimator is exact. Our method has the same computational complexity as NFs and does not require
+                                              computing an inverse flow. We also show that, if the embedding dimension is much larger than the
+                                              manifold dimension, noise in the normal space can be well approximated by Gaussian noise. This
+                                              allows using our method for approximating arbitrary densities on unknown manifolds provided that
+                                              the manifold dimension is known.
+                                              Keywords:        Normalizing Flow, Density Estimation, low-dimensional manifolds, normal space,
+                                              noise
+
+
+                                        1. Introduction
+
+                                        Many modern problems involving high-dimensional data are formulated probabilistically. Key con-
+                                        cepts, such as Bayesian Classification, Denoising, or Anomaly Detection, rely on the data generat-
+                                        ing density p∗ (x). Therefore, a main research area and of crucial importance is learning this data
+                                        generating density p∗ (x) from samples.
+                                            For the case where the corresponding random variable X with values in RD takes values on
+                                        a manifold diffeomorphic to RD , a Normalizing Flow (NF) can be used to learn p∗ (x) exactly
+                                        (Huang et al. (2018)). However, in practice, many real-world applications such as predicting protein
+                                        structures in molecular biology (Hamelryck et al. (2006)), learning motions in robotics (Feiten
+                                        et al. (2013)), or predicting earthquake patterns in geology (Geller (1997)) are modeled on low-
+                                        dimensional manifolds, and therefore gave rise to the manifold hypothesis which states that high-
+                                        dimensional datasets, such as high-resolution images, live close to a low-dimensional manifold (see
+                                        Fefferman et al. (2016) and the references therein). As a consequence, few attempts have been made
+                                        to use NFs to learn densities on low-dimensional manifolds, overcoming their topological constraint.
+                                        To do so, these methods either need to know the manifold beforehand (Gemici et al. (2016), Rezende
+
+                                        ©2021 Christian Horvat and Jean-Pascal Pfister.
+                                        License: CC-BY 4.0, see https://creativecommons.org/licenses/by/4.0/.
+

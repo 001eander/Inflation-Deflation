@@ -1,0 +1,60 @@
+                                                   H ORVAT AND P FISTER
+
+
+
+
+                                        flow                                                       IID
+         0.14        0                                                              0
+                     1                                                              1
+                     2                                                              2
+         0.12                                                       0.0008          3
+                     3
+                     4                                                              4
+         0.10        5                                                              5
+                     6                                                              6
+                     7                                              0.0006          7
+         0.08        8                                                              8
+                     9                                                              9
+         0.06                                                       0.0004
+
+         0.04
+                                                                    0.0002
+         0.02
+
+         0.00                                                       0.0000
+                50       40   30   20    10    0     10   20                 1000       0   1000         2000   3000   4000
+
+
+Figure 8: Log likelihoods on various MNIST test digits using M−flow (left) and IID (right) trained
+on digit 1 only.
+
+
+6. Discussion
+To overcome the limitations of NFs to learn a density p∗ (x) defined on a low-dimensional manifold,
+we proposed to embed the manifold into the ambient space such that it becomes diffeomorphic to
+RD , learn this inflated density using an NF, and, finally, deflate the inflated density according to
+theorem 4. There, we provided sufficient conditions on the choice of inflation such that we can
+compute p∗ (x) exactly. Our method depends on some critical points which we addressed in Section
+3.3. So far, the magnitude of noise σ 2 when using NFs on real-world data is somewhat chosen ar-
+bitrarily. As a step to overcome this arbitrariness, we derived an upper bound for σ 2 in proposition
+7 and established an interesting connection to the manifold learning literature in theorem 8 . How-
+ever, proposition 7 may not be very useful as such in real-world application and numerical methods
+need to be considered which potentially suffer from the curse of dimensionality. On a more positive
+note, our various experiments on different manifolds suggest that a great range for σ 2 lead to good
+results, even when using full Gaussian noise. Thus, including σ 2 into the standard hyperparameter
+search will likely suffice.
+Our theoretical results open new research avenues. Using full Gaussian noise to learn the inflated
+distribution smears information on p∗ (x), in particular, if p∗ (x) has many local extrema. This loss
+of information may be especially impactful in out of distribution (OOD) detection or when it comes
+to adversarial robustness. Therefore, developing methods that allow generating noise in the mani-
+fold’s normal space could improve the performance of NFs on such tasks.
+Another interesting direction is to exploit the product form of equation (7) and learn low-dimensional
+representations by forcing the NF to be noise insensitive in the first d-components and noise sen-
+sitive in the remaining ones. Inverting the corresponding flow allows sampling directly on the
+manifold.
+
+
+
+
+                                                               22
+

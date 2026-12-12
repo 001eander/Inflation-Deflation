@@ -1,0 +1,16 @@
+ D ENSITY ESTIMATION ON LOW- DIMENSIONAL MANIFOLDS : AN INFLATION - DEFLATION APPROACH
+
+
+
+
+B.3.1 A DDITIONAL F IGURES
+
+
+
+
+We show the performance of the IID, FOM together with the NID method on the density estimation
+tasks from Section 5.3 in Figure 9 and 10. In Figure 11, we show the learned latent density using
+NS on the SO(2) with σ 2 = 0.01, as motivated in the main text.
+
+                                               31
+

@@ -1,0 +1,52 @@
+ D ENSITY ESTIMATION ON LOW- DIMENSIONAL MANIFOLDS : AN INFLATION - DEFLATION APPROACH
+
+
+
+
+Acknowledgments
+
+We would like to thank Johann Brehmer for clarifying discussions on the manifold flow, and Simone
+C. Surace for useful discussions on manifolds.
+This study has been supported by the Swiss National Science Foundation grant 31003A 175644.
+
+Appendix A. Appendix
+A.1 Proof of theorem 4
+Let x ∈ X . Since X is a d−dimensional C 2 manifold, there exists an open neighborhood Bx of x
+in X , an open set Ux in Rd , and an invertible map f : Ux 7→ Bx , Ux ⊂ Rd , such that f and f −1
+are twice continuously differentiable. It follows that the Gram determinant of f is non-zero for all
+x ∈ Bx , i.e. det Gf (x) 6= 0 ∀x ∈ Bx . We exploit this by constructing a local diffeomorphism f˜ on
+                         S
+the inflated space Xe = x∈X Nqn (·|x) in the following.
+For that, we denote by Au the matrix with columns consisting of normal vectors spanning the
+normal space in x = f (u), u ∈ Ux . Without loss of generality we can set det ATu Au = 1. With
+Vx ⊂ RD−d , we define f˜ : Ux × Vx ⊂ Rd × RD−d → Bex for some Bex ⊂ Xe as follows:
+                                             f˜(u, v) = f (u) + Au v.                                              (15)
+Note that, by assumption, 0 ∈ Vx . Thus, for v sufficiently small, i.e. ||v|| < ε for some ε > 0, f˜ is
+indeed a diffeomorphism which follows from the inverse function theorem.11 Our key observation
+is that
+                                     det Gf˜(x) = det Gf (x)                                     (16)
+which allows us to relate the density on Xe to the density on X . For the sake of clarity, we prove
+equation (16) in Lemma 10 below.
+     Now let x̃ = x + εn ∈ Xe such that x̃ ∈ Bex . Since X is Q−normally reachable, PX̃ −almost all
+x̃ are uniquely determined by some (u, v)T = f˜−1 (x̃) ∈ Ux × Vx , and since u and v are sampled
+independently by assumption, it must hold that
+                                                                  1
+                                      qn (x̃) = (det Gf˜(x̃))− 2 πu (u)πv (v)                                      (17)
+where πv (v) is the noise generating latent distribution. Note that qn (x̃) is the density of dPX̃ with
+respect to the volume form dVf˜. For x̃ = x, we have that v = 0 and thus
+                                                                  1
+                                     qn (x) = (det Gf˜(x))− 2 πu (u)πv (0).                                        (18)
+Now since det Gf˜(x) = det Gf (x), we have that
+                                                                  1
+                                      qn (x) =(det Gf˜(x))− 2 πu (u)πv (0)
+                                                                  1
+                                              =(det Gf (x))− 2 πu (u)πv (0)
+                                              =p∗ (x)πv (0)
+                                              =p∗ (x)qn (x|x)                                                      (19)
+11. In fact, we need to show that det Jf˜(u, 0) 6= 0 for all (u, 0). Because this implies the existence of a local neigh-
+    borhood such that f˜ is diffeomorphic to the image of this local neighborhood. That det Jf˜(u, 0) 6= 0 follows
+    immediately from Lemma 10 .
+
+
+                                                          23
+

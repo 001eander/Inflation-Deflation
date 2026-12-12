@@ -1,0 +1,64 @@
+                                            H ORVAT AND P FISTER
+
+
+
+
+                          RD            x ∼ p∗ (x)          RD                      x̃ ∼ q(x̃)
+                                                     +σ 2                      x̃
+                                        x
+                                                       1
+
+                               ←− X ⊂ Rd                         ←− X̃ ⊂ RD
+
+
+                                    4   Theorem 4                    2 Fθ−1
+
+
+                          RD                                RD = U
+                                        x ∼ p̂(x)                             u ∼ pU (u)
+
+                                        x            −σ 2
+                                                       3
+                                                                              u = Fθ−1 (x̃)
+                               ←− X ⊂ Rd
+
+
+
+Figure 1: Schematic overview of our method. 1. A density p∗ (x) with support on a d-dimensional
+manifold X (top left) is inflated by adding noise σ 2 in the normal space (top right). 2. We have
+an NF Fθ−1 (x) learn this inflated density q(x̃) using a well-known reference measure pU (u). 3.
+We deflate the learned density to obtain an estimate p̂(x) for p∗ (x). 4. Our main result provides
+sufficient conditions for the manifold X and the choice of noise such that p̂(x) = p∗ (x).
+
+
+
+
+et al. (2020), Mathieu and Nickel (2020), Lou et al. (2020)), or sacrifice the directness of the estimate
+(Beitler et al. (2018), Kim et al. (2020), Cunningham et al. (2020), Brehmer and Cranmer (2020)).
+
+    Our goal in this paper is to overcome both the aforementioned limitations of using NFs for
+density estimation on Riemannian manifolds. Given data points from a d−dimensional Riemannian
+manifold denoted as X embedded in RD , d < D, we first inflate the manifold by adding a specific
+noise in the normal space direction of the manifold, then train an NF on this inflated manifold,
+and, finally, deflate the trained density by exploiting the choice of noise and the geometry of the
+manifold. See Figure 1 for a schematic overview of these points.
+
+    Our main theorem states sufficient conditions on the manifold and the type of noise we use for
+the inflation step such that the deflation becomes exact. To guarantee the exactness, we do need
+to know the manifold as in e.g. Rezende et al. (2020) because we need to be able to sample in
+the manifold’s normal space. However, as we will show, for the special case where D  d, the
+usual Gaussian noise approximates a Gaussian restricted to the normal space. This allows using our
+method for approximating arbitrary densities on Riemannian manifolds provided that the manifold
+dimension is known. In addition, our method is based on a single NF without the necessity to
+invert it. Hence, we don’t add any additional complexity to the training procedure of NFs such that
+autoregressive flows (which are typically D-times slower to invert) can be used. To the best of our
+knowledge, this is the first theoretical study that provides sufficient conditions for the learnability
+of a density with support on a low-dimensional manifold using NFs.
+
+    Notations: We denote the Lebesgue measure in Rn as λn . Random variables will be denoted
+with a capital letter, e.g. X, and their corresponding state spaces with the calligraphic version, X .
+Small letters correspond to vectors with dimensionality given by context. The letters d, D, n, and
+N are always natural numbers.
+
+                                                      2
+
