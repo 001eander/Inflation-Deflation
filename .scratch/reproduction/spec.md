@@ -58,7 +58,7 @@ Status: ready-for-agent
 - **LSF 作业**：最多 5 个并发作业；每个作业申请 4 张同一节点上的 GPU（`span[hosts=1]`、`order[ut]`、排除 gpu09/gpu10，并因 torch 2.6.0+cu118 无 sm_89 cubin/PTX 而排除 L20 节点 gpu14–18）；作业内每个 worker 绑定 `CUDA_VISIBLE_DEVICES` 中的一张物理卡，串行执行分配到的 run；4 卡无法放置时降级为 2 卡。提交时逐个检查 `bjobs`，保证 pending 数不超过 1。
 - **并行划分**：pilot 结束后，剩余 52 个 run 扁平化为一个列表，按 5 个作业切块；每个作业的 4 个 worker 各自串行处理约 2–3 个 run；correlated 的 NID/IID run 排在列表前部。
 - **输出布局**：原始结果根为 `outputs/sphere_correlated/`，其下沿用官方入口生成的 `<dataset>/<latent>/<noise_type>/sig2_<σ²>_seed_2/` 结构；分析产物（数组、图、表、报告）写入 `outputs/analysis/`。
-- **日志布局**：LSF 作业级日志为 `logs/<jobname>_<jobid>.out` 与 `.err`；每个 worker 另写 `logs/<jobname>_<jobid>_w<i>.log`。
+- **日志布局**：LSF 作业级日志为 `logs/lsf/<jobname>_<jobid>.out` 与 `.err`；每个作业的 worker/run 日志、worker 状态表和 `manifest.tsv` 写入 `logs/jobs/<jobname>_<jobid>/`。详见 `AGENTS.md` 的“输出与日志规范”。
 - **分析模块接口**：一个只读 CLI，输入结果根与输出目录，输出：每个 σ² 的 KS 均值/标准差数组、`stars_normal.npy`/`stars_gaussian.npy`（最优 σ² 与最优 KS）、FOM 的最优 KS、σ² 上下界、run manifest CSV、KS–σ² 图、最优密度热图和 Markdown 对照表。单 seed 时标准差为 0；σ²=0 不进入 log 轴曲线，但在表中单独报告。
 - **密度方向**：sphere 的 `density_flow.npy` 按官方 plotting 的约定做转置后再画热图。
 - **σ² 上下界**：使用官方 bounds 生成逻辑（最近邻下界、Prop. 7 / 高斯曲率上界）在至少一个结果目录存在后运行，产物写入分析目录。
