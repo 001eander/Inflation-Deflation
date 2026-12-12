@@ -10,8 +10,8 @@
 #BSUB -R "select[hname!=gpu09&&hname!=gpu10&&hname!=gpu14&&hname!=gpu15&&hname!=gpu16&&hname!=gpu17&&hname!=gpu18]"
 #BSUB -R "rusage[mem=16000]"
 #BSUB -W 03:00
-#BSUB -oo logs/pilot_anchor_%J.out
-#BSUB -eo logs/pilot_anchor_%J.err
+#BSUB -oo logs/lsf/pilot_anchor_%J.out
+#BSUB -eo logs/lsf/pilot_anchor_%J.err
 #
 # Pilot: three sphere/correlated anchor runs on four GPUs of one node.
 # NID@1e-3 and IID@1e-3 use the official sigma-scan entry (main_cluster.py);
@@ -47,7 +47,9 @@ cd "$repo_root" || {
 export REPO_ROOT="$repo_root"
 
 job_tag="${LSB_JOBNAME:-pilot_anchor}_${LSB_JOBID:-manual_$$}"
+job_log_dir="${repo_root}/logs/jobs/${job_tag}"
 export JOB_TAG="$job_tag"
+export JOB_LOG_DIR="$job_log_dir"
 run_list="${repo_root}/scripts/runs/pilot.tsv"
 export OUTPUT_ROOT="${OUTPUT_ROOT:-${repo_root}/outputs/sphere_correlated}"
 
@@ -58,10 +60,10 @@ for required in main_cluster.py main_fom.py "$run_list" scripts/run_worker.sh; d
     fi
 done
 
-mkdir -p logs outputs/sphere_correlated
+mkdir -p logs/lsf "$job_log_dir" outputs/sphere_correlated
 
-printf 'job=%s host=%s cwd=%s dry_run=%s force_rerun=%s\n' \
-    "$job_tag" "$(hostname)" "$(pwd)" "$DRY_RUN" "$FORCE_RERUN"
+printf 'job=%s host=%s cwd=%s job_log_dir=%s dry_run=%s force_rerun=%s\n' \
+    "$job_tag" "$(hostname)" "$(pwd)" "$job_log_dir" "$DRY_RUN" "$FORCE_RERUN"
 printf 'CUDA_VISIBLE_DEVICES=%s\n' "${CUDA_VISIBLE_DEVICES:-<unset>}"
 if command -v nvidia-smi >/dev/null 2>&1; then
     nvidia-smi --query-gpu=index,name,memory.total --format=csv,noheader || true
@@ -87,8 +89,8 @@ pids=()
 trap 'kill "${pids[@]}" 2>/dev/null || true' TERM INT
 
 for i in "${!gpus[@]}"; do
-    worker_log="${repo_root}/logs/${job_tag}_w${i}.log"
-    status_tsv="${repo_root}/logs/${job_tag}_w${i}.tsv"
+    worker_log="${job_log_dir}/w${i}.log"
+    status_tsv="${job_log_dir}/w${i}.tsv"
     printf 'launch worker %s on physical GPU %s\n' "$i" "${gpus[$i]}"
     CUDA_VISIBLE_DEVICES="${gpus[$i]}" \
         bash "${repo_root}/scripts/run_worker.sh" \
@@ -106,12 +108,12 @@ for pid in "${pids[@]}"; do
 done
 trap - TERM INT
 
-manifest="${repo_root}/logs/${job_tag}_manifest.tsv"
-first_tsv="${repo_root}/logs/${job_tag}_w0.tsv"
+manifest="${job_log_dir}/manifest.tsv"
+first_tsv="${job_log_dir}/w0.tsv"
 if [[ -f "$first_tsv" ]]; then
     {
         head -n 1 "$first_tsv"
-        for f in "${repo_root}"/logs/${job_tag}_w*.tsv; do
+        for f in "${job_log_dir}"/w*.tsv; do
             [[ -f "$f" ]] && tail -n +2 "$f"
         done
     } >"$manifest"

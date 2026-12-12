@@ -366,12 +366,20 @@ FodyWeavers.xsd
 .venv/
 venv/
 uv.lock
-# Reproduction experiment artifacts
+# Reproduction logs: keep directory placeholders, ignore contents
 !logs/
 logs/*
 !logs/.gitkeep
+!logs/lsf/
+logs/lsf/*
+!logs/lsf/.gitkeep
+!logs/jobs/
+logs/jobs/*
+!logs/jobs/.gitkeep
+
+# Reproduction outputs: keep the analysis placeholder, ignore run artifacts
 outputs/*
 !outputs/.gitkeep
-
-# Temporary paper crops used while verifying the paper table
-.scratch/reproduction/paper_crops/
+!outputs/analysis/
+outputs/analysis/*
+!outputs/analysis/.gitkeep

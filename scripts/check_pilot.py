@@ -56,13 +56,13 @@ def parse_args():
     parser.add_argument(
         "--logs-dir",
         type=Path,
-        default=repo_root / "logs",
-        help="directory holding the job manifest",
+        default=repo_root / "logs" / "jobs",
+        help="directory holding the per-job log directories and manifests",
     )
     parser.add_argument(
         "--job-tag",
         default=None,
-        help="manifest tag, e.g. pilot_anchor_12345; default is the newest manifest",
+        help="job tag, e.g. pilot_anchor_12345; default is the newest manifest",
     )
     return parser.parse_args()
 
@@ -93,7 +93,7 @@ def read_manifest(path):
 
 def find_newest_manifest(logs_dir):
     manifests = sorted(
-        logs_dir.glob("pilot_*_manifest.tsv"), key=lambda p: p.stat().st_mtime
+        logs_dir.glob("pilot_*/manifest.tsv"), key=lambda p: p.stat().st_mtime
     )
     return manifests[-1] if manifests else None
 
@@ -217,7 +217,7 @@ def main():
     rows = read_run_list(args.run_list)
 
     manifest_path = (
-        args.logs_dir / f"{args.job_tag}_manifest.tsv"
+        args.logs_dir / args.job_tag / "manifest.tsv"
         if args.job_tag
         else find_newest_manifest(args.logs_dir)
     )

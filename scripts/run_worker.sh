@@ -12,6 +12,7 @@
 #   REPO_ROOT      repository root (default: parent of this script)
 #   OUTPUT_ROOT    results root (default: outputs/sphere_correlated)
 #   JOB_TAG        log tag, usually pilot_anchor_<LSB_JOBID> (default: manual_<pid>)
+#   JOB_LOG_DIR    per-job log directory (default: logs/jobs/<JOB_TAG>)
 #   DRY_RUN=1      resolve runs and print commands without executing anything
 #   FORCE_RERUN=1  rerun even when all four official artifacts already exist
 set -uo pipefail
@@ -55,11 +56,13 @@ script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 repo_root=${REPO_ROOT:-$(cd "${script_dir}/.." && pwd)}
 output_root=${OUTPUT_ROOT:-outputs/sphere_correlated}
 job_tag=${JOB_TAG:-manual_$$}
+job_log_dir=${JOB_LOG_DIR:-${repo_root}/logs/jobs/${job_tag}}
 dry_run=${DRY_RUN:-0}
 force_rerun=${FORCE_RERUN:-0}
 
 cd "$repo_root" || exit 2
-mkdir -p "$(dirname "$worker_log")" "$(dirname "$status_tsv")" "$output_root"
+mkdir -p "$(dirname "$worker_log")" "$(dirname "$status_tsv")" \
+    "$output_root" "$job_log_dir"
 host_name=$(hostname)
 
 # Send worker-level progress to its log; per-run training output goes to the
@@ -69,8 +72,8 @@ exec >>"$worker_log" 2>&1
 printf 'worker=%s/%s job_tag=%s host=%s cuda_visible_devices=%s\n' \
     "$worker_index" "$num_workers" "$job_tag" "$host_name" \
     "${CUDA_VISIBLE_DEVICES:-<unset>}"
-printf 'repo_root=%s output_root=%s run_list=%s dry_run=%s force_rerun=%s\n' \
-    "$repo_root" "$output_root" "$run_list" "$dry_run" "$force_rerun"
+printf 'repo_root=%s output_root=%s run_list=%s job_log_dir=%s dry_run=%s force_rerun=%s\n' \
+    "$repo_root" "$output_root" "$run_list" "$job_log_dir" "$dry_run" "$force_rerun"
 
 preflight_cuda() {
     uv run --no-sync python - <<'PY'
@@ -91,7 +94,7 @@ PY
 }
 
 if [[ "$dry_run" != "1" ]]; then
-    preflight_log="${repo_root}/logs/${job_tag}_w${worker_index}_preflight.log"
+    preflight_log="${job_log_dir}/w${worker_index}_preflight.log"
     if preflight_cuda >"$preflight_log" 2>&1; then
         printf 'CUDA preflight: %s\n' "$(cat "$preflight_log")"
     else
@@ -193,7 +196,7 @@ while IFS=$'\t' read -r run_id method dataset latent noise_type sig2 seed array_
         cmd+=(--sig2 "$sig2")
     fi
 
-    run_log="${repo_root}/logs/${job_tag}_w${worker_index}_${run_id}.log"
+    run_log="${job_log_dir}/w${worker_index}_${run_id}.log"
     start_iso=$(date '+%Y-%m-%dT%H:%M:%S%z')
     start_epoch=$(date +%s)
     wall_seconds=0
