@@ -1,46 +1,47 @@
-# Density estimation on low-dimensional manifolds: an inflation-deflation approach
+# 低维流形上的密度估计：inflation-deflation 方法
 
 *Christian Horvat and Jean-Pascal Pfister 2022*
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![arXiv](http://img.shields.io/badge/arXiv-2003.13913-B31B1B.svg)](https://arxiv.org/abs/2105.12152)
+[![arXiv](https://img.shields.io/badge/arXiv-2105.12152-B31B1B.svg)](https://arxiv.org/abs/2105.12152)
 
-![illustration figure](inflation-deflation_logo.png)
+![示意图](inflation-deflation_logo.png)
 
-We introduce a new method, named [inflation-deflation](https://arxiv.org/abs/2105.12152), to learn a density supported on a low-dimensional manifold. The idea is to exploit the ability of standard Normalizing Flows (NFs) to learn any density p(x) supported on entire embedding space. For that, we 
+> 本 README 译自官方英文 README；代码与实验设置以仓库中的实现为准。
 
-1. add noise to the data-manifold (inflation step),
-2. train a standard NF (denoted as F in the figure above) to learn the inflated distribution,
-3. scale the learned density to approximate p(x) (deflation step),
-4. find conditions on the type of noise and on the manifold such that the approximation is exact (main Theorem).
+我们提出一种名为 [inflation-deflation](https://arxiv.org/abs/2105.12152) 的方法，用于学习支撑在低维流形上的密度。该方法利用标准 Normalizing Flow（NF）学习嵌入空间中任意密度的能力。具体步骤如下：
 
-Crucially, for step 4. the noise must be added in the manifolds normal space. Thus, the manifold must be known beforehand. However, we show that a standard Gaussian can be well used to approximate a Gaussian in the normal space whenever the manifold dimension d is much smaller than the dimensionality of the embedding space.
+1. 给数据流形加噪声（inflation 步骤）；
+2. 训练一个标准 NF（图中记为 F），学习膨胀后的分布；
+3. 对学到的密度做缩放，逼近真实密度 p(x)（deflation 步骤）；
+4. 给出噪声类型与流形需要满足的条件，使上述逼近是精确的（主定理）。
 
-### Related Work
+关键点是：第 4 步要求噪声加在流形的法空间（normal space）中，因此必须事先知道流形。不过，当流形维数 d 远小于嵌入空间维数时，标准高斯噪声可以很好地近似法空间中的高斯噪声。
 
-The inflation-deflation method ties in with the [Manifold Flow](https://github.com/johannbrehmer/manifold-flow),  introduced by Johann Brehmer and Kyle Cramner, to use NFs to learn densities supported on a low-dimensional manifold. 
+### 相关工作
 
-### Experiments
+inflation-deflation 方法与 [Manifold Flow](https://github.com/johannbrehmer/manifold-flow) 相关。Manifold Flow 由 Johann Brehmer 和 Kyle Cranmer 提出，同样使用 NF 学习支撑在低维流形上的密度。
 
-We have shown that our method performes well on a wide range of manifolds:
+### 实验
 
-manifold | data dimension | manifold dimension | argument to `--dataset` | argument to `--latent_distribution` 
---- | --- | --- | --- | ---
-Sphere | 3 | 2 | sphere | mixture, correlated
-Torus | 3 | 2 | torus | mixture, correlated
-Hyperboloid | 3 | 2 | hyperboloid | mixture, correlated, unimodal
-Thin spiral | 2 | 1 | thin_spiral | exponential
-Swiss Roll | 3 | 2 | swiss_roll | mixture, correlated
-Hyperboloid-Sphere | 3 | 2 | spheroid | mixture, correlated
-Stiefel, SO(2)| 4 | 1 | stiefel | mixture
+我们在多种流形上验证了该方法的有效性：
 
-To use the model for your data, you need to create a simulator (see [experiments/datasets](experiments/datasets)), and add it to [experiments/datasets/__init__.py](experiments/datasets/__init__.py). If you have problems with that, please don't hesitate to contact us. For the experiments on MNSIT, we used the original implementation of the [Manifold Flow](https://github.com/johannbrehmer/manifold-flow), see [experiments/MNIST](experiments/MNIST) for the necessary additions. Everything necessary to re-plot the figures from the paper can be found in [experiments/plotting](experiments/plotting).
+| 流形 | 数据维数 | 流形维数 | `--dataset` 参数 | `--latent_distribution` 参数 |
+| --- | --- | --- | --- | --- |
+| Sphere | 3 | 2 | sphere | mixture, correlated |
+| Torus | 3 | 2 | torus | mixture, correlated |
+| Hyperboloid | 3 | 2 | hyperboloid | mixture, correlated, unimodal |
+| Thin spiral | 2 | 1 | thin_spiral | exponential |
+| Swiss Roll | 3 | 2 | swiss_roll | mixture, correlated |
+| Hyperboloid-Sphere | 3 | 2 | spheroid | mixture, correlated |
+| Stiefel, SO(2) | 4 | 1 | stiefel | mixture |
 
-### Training & Evaluation & Figures
+如果要把模型用于自己的数据，需要新建一个 simulator（参考 [datasets](datasets)），并把它加入 [datasets/__init__.py](datasets/__init__.py)。MNIST 实验使用 [Manifold Flow](https://github.com/johannbrehmer/manifold-flow) 的原始实现，必要的补充见 [MNIST](MNIST)。复现论文图所需的代码见 [plotting](plotting)。
 
-The configs for the sphere can be found in [experiments/configs](experiments/configs). To train the model on a cluster, please consider [experiments/cluster](experiments/cluster). Experiments on other manifolds can be adapted appropriate.
+### 训练、评估与绘图
 
-### Acknowledgements
+sphere 实验的配置见 [configs](configs)。在集群上训练的脚本见 [cluster](cluster)。其他流形的实验可以按相同方式调整。
 
-We thank Johann Brehmer and Kyle Cramner for publishing their implementation of the [Manifold Flow](https://github.com/johannbrehmer/manifold-flow). Our code is partially based on their implementation. As standard NF, we have mainly used the [Block Neural Autoregressive Flow](https://github.com/nicola-decao/BNAF) which was re-implemented [here](https://github.com/kamenbliznashki/normalizing_flows) and served as inspiration for our main script.
-We thank the community for fostering the open-source culture.
+### 致谢
+
+感谢 Johann Brehmer 和 Kyle Cranmer 公开 [Manifold Flow](https://github.com/johannbrehmer/manifold-flow) 的实现。我们的代码部分基于他们的工作。标准 NF 主要使用 [Block Neural Autoregressive Flow](https://github.com/nicola-decao/BNAF)，其重实现见 [这里](https://github.com/kamenbliznashki/normalizing_flows)，并为主脚本提供了参考。感谢社区对开源文化的支持。

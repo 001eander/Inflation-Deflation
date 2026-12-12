@@ -1,17 +1,16 @@
-# Reference paper
+# 论文参考资料
 
-- `2105.12152.pdf`: Horvat & Pfister, “Density estimation on low-dimensional manifolds: an inflation-deflation approach”, arXiv:2105.12152v3.
-- `img/page-NNN.png`: one page image per PDF page, rendered at 150 DPI.
-- `text/page-NNN.txt`: per-page text with the original layout preserved.
-- `text/paper.txt`: full text with the original layout preserved.
+- `2105.12152.pdf`：Horvat & Pfister，“Density estimation on low-dimensional manifolds: an inflation-deflation approach”，arXiv:2105.12152v3。
+- `img/page-NNN.png`：按 PDF 页码生成的逐页图片，分辨率 150 DPI。
+- `text/page-NNN.txt`：逐页文本，保留原始排版。
+- `text/paper.txt`：全文文本，保留原始排版。
 
-The paper is the reference for the sphere / correlated baseline. Page 18 contains
-Fig. 5; the row-2 table is the source of the target values in the reproduction
-spec: NID 0.00231, IID 0.01257, FOM 0.01127.
+本目录是 sphere / correlated baseline 的参考论文。第 18 页包含 Fig. 5；
+第 2 行表格是复现 spec 中目标值的来源：NID 0.00231、IID 0.01257、FOM 0.01127。
 
-## Regenerate the derived files
+## 重新生成派生文件
 
-Install `poppler-utils` and run from the repository root:
+安装 `poppler-utils` 后，在仓库根目录执行：
 
 ```bash
 for page in $(seq 1 37); do
