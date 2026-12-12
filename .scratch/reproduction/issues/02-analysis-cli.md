@@ -12,3 +12,7 @@
 - [ ] σ²=0 不进入 log 轴曲线，但在对照表中单独报告。
 - [ ] 在 pilot 的 3 个锚点结果上可正常产出；重复运行幂等，不修改任何原始结果。
 - [ ] 产物写入 `outputs/analysis/`；不新增运行时依赖。
+
+## Comments
+
+- 2026-12-12：根据 [Issue 01 的球面积分诊断](01-pilot-anchor-runs.md)，可在训练完成后用独立脚本加载每个 run 的 `checkpoint_best.pt`，在统一的 500×500 中点网格上对 NID、IID、FOM 重新推理并计算四方向 KS，无需重训。`density_flow.npy` 只含官方端点网格的值，无法直接提供中点预测。保留官方 `KS_final.npy`，中点结果单独写入 `outputs/analysis/` 并记录网格分辨率。可用 pilot 451357 的 NID（σ²=0.001，seed 2）核对，官方 KS 为 0.016663，中点 KS 约为 0.002521。

@@ -16,3 +16,4 @@
 ## Comments
 
 - 2026-12-11: 主批次应沿用 pilot 的节点过滤：除 gpu09/gpu10 外还需排除 L20 节点 gpu14–18（torch 2.6.0+cu118 无 sm_89 cubin/PTX）。可复用 `scripts/run_worker.sh` 与静态 run 列表格式。
+- 2026-12-12：**每个成功 run 都要检查并保留 `checkpoint_best.pt`**，包括 pilot 的 3 个锚点和主批次的 52 个 run。官方入口已自动保存最佳权重，无需修改训练代码。归档时将其与 `config.txt`、`KS_final.npy`、`density_flow.npy` 一起保留在原 run 目录。后续 [Issue 02](02-analysis-cli.md) 需要逐个加载权重做中点积分重评，不能只留下数组或只保留官方 KS 最优的模型。
