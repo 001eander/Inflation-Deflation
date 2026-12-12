@@ -10,6 +10,10 @@
 - triage 状态记录在每个 issue 文件顶部的 `Status:` 行（角色字符串见 `triage-labels.md`）
 - 评论和对话历史追加到文件底部的 `## Comments` 标题下
 
+## 状态
+
+`Status:` 行除 triage 角色外，还使用终态 `close`：ticket 已关闭，不再领取或执行。关闭原因和结论留在 `## Comments` / `## Findings` 中。
+
 ## 当技能要求「发布到 issue tracker」
 
 在 `.scratch/<feature-slug>/` 下新建文件（必要时创建目录）。

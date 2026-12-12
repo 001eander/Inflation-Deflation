@@ -4,7 +4,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** close
 
 - [ ] 作业使用同一节点上的 4 张卡（`span[hosts=1]`、`order[ut]`、排除 gpu09/gpu10），每个 worker 绑定 `CUDA_VISIBLE_DEVICES` 中的一张物理卡，一卡一进程。
 - [ ] 3 个锚点 run 都产出 `config.txt`、`checkpoint_best.pt`、`KS_final.npy`、`density_flow.npy`。
@@ -22,6 +22,7 @@
 - 2026-12-11 23:16: 诊断作业 451371 完成（gpu05，4×V100S，866 s）。NID KS：1e-3 seed0 = 0.020298、seed1 = 0.019026、seed2 = 0.016663；5e-3 seed2 = 0.015631；1e-2 seed2 = 0.014319。现有 NID@1e-3 seed2 的 `checkpoint_best.pt`（step 43465）KS = 0.016663，`checkpoint.pt`（step 45245）KS = 0.016744。结论：seed 方差小、`checkpoint_best` 选择不是原因、把 σ² 从 1e-3 提高到 1e-2 也只降到 0.0143；NID 偏差是系统性的，不是单 seed 或单点异常。FOM 仍与论文一致。待决定：继续主批次以取得完整曲线，或先做环境级诊断（例如换 PyTorch/BNAF 版本）。
 
 - 2026-12-12: 复用 451357 的 NID 最佳权重做积分对照。官方 500×500 网格的 KS 下界约为 0.008017，同分辨率中点网格实测 0.002521。详见下方积分诊断。未重训，未覆盖官方结果，pilot 仍未通过。
+- 2026-12-12: 按维护者决定将本 ticket 标记为 `close`。pilot 基础设施与积分诊断结论见上方 Findings。
 
 ## Findings
 
