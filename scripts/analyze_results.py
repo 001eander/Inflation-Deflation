@@ -23,11 +23,16 @@ from __future__ import annotations
 
 import argparse
 import csv
+import datetime as dt
+import json
 import math
+import platform
 import re
+import shlex
+import subprocess
 import sys
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -178,6 +183,27 @@ class MidpointResult:
         return self.run.seed
 
 
+@dataclass
+class SigmaBounds:
+    """Official sigma^2 bounds for the sphere/correlated setting."""
+
+    dataset: str
+    latent: str
+    n_samples: int
+    seed: int
+    lower_bound: float
+    upper_bound: float
+    mean_nearest_neighbor: float
+    mean_prop_bound: float
+    gauss_curvature_mean: float
+    lower_formula: str
+    upper_formula: str
+
+
+SIGMA_BOUNDS_FILENAME = "sigma_bounds.json"
+ANALYSIS_META_FILENAME = "analysis_meta.json"
+
+
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
@@ -223,6 +249,23 @@ def parse_args() -> argparse.Namespace:
         type=int,
         default=4,
         help="CPU threads used by --midpoint inference",
+    )
+    parser.add_argument(
+        "--bounds-samples",
+        type=int,
+        default=10000,
+        help="target samples used by the official sigma^2 bounds (paper: 10^4)",
+    )
+    parser.add_argument(
+        "--bounds-seed",
+        type=int,
+        default=0,
+        help="fixed seed for the bounds sampling (analysis reproducibility)",
+    )
+    parser.add_argument(
+        "--no-bounds",
+        action="store_true",
+        help="skip the official sigma^2 bounds and their vertical lines",
     )
     return parser.parse_args()
 
@@ -422,6 +465,134 @@ def star_array(stats: MethodStats) -> np.ndarray:
     return np.array([stats.best.sig2, stats.best.ks], dtype=float)
 
 
+def compute_sigma_bounds(
+    dataset: str, latent: str, n_samples: int, seed: int
+) -> SigmaBounds | None:
+    """Reproduce the official sigma^2 bounds (paper section 3.3).
+
+    * upper bound: sample ``n_samples`` target points, evaluate the
+      proposition-7 bound and the Gauss-curvature bound at each point, take the
+      element-wise minimum, then average (official
+      ``generate_sigma_bounds.py`` / ``plotting/latent_density_all_in_two.py``).
+    * lower bound: average Euclidean nearest-neighbour distance of the samples
+      in data space, squared and divided by three, matching the official
+      plotting convention.
+    """
+    if dataset != "sphere":
+        print(
+            f"warning: sigma^2 bounds are only implemented for the sphere "
+            f"(requested {dataset!r}); skipping",
+            file=sys.stderr,
+        )
+        return None
+    if n_samples < 2:
+        raise SystemExit("--bounds-samples must be at least 2")
+
+    from scipy.spatial import cKDTree
+
+    from datasets import SphereSimulator
+
+    simulator = SphereSimulator(
+        kappa=6.0,
+        epsilon=0.0,
+        latent_distribution=latent,
+        noise_type="normal",
+    )
+    rng_state = np.random.get_state()
+    try:
+        np.random.seed(seed)
+        theta, phi = simulator._draw_z(n_samples)
+    finally:
+        np.random.set_state(rng_state)
+
+    prop_bound = np.abs(simulator.calculate_sigma_bound(theta, phi))
+    curvature = np.asarray(simulator.calculate_gauss_curvature(theta, phi), dtype=float)
+    if np.mean(curvature) > 0:
+        upper_values = np.minimum(prop_bound, 1.0 / np.abs(curvature))
+    else:
+        upper_values = prop_bound
+    upper_bound = float(np.mean(upper_values))
+
+    data = simulator._transform_z_to_x(theta, phi, mode="test")
+    tree = cKDTree(np.asarray(data))
+    distances, _indices = tree.query(np.asarray(data), k=2)
+    mean_nn = float(np.mean(distances[:, 1]))
+    lower_bound = float(mean_nn**2 / 3.0)
+
+    return SigmaBounds(
+        dataset=dataset,
+        latent=latent,
+        n_samples=n_samples,
+        seed=seed,
+        lower_bound=lower_bound,
+        upper_bound=upper_bound,
+        mean_nearest_neighbor=mean_nn,
+        mean_prop_bound=float(np.mean(prop_bound)),
+        gauss_curvature_mean=float(np.mean(curvature)),
+        lower_formula="(mean nearest-neighbour distance)^2 / 3",
+        upper_formula="mean(min(|sigma2_prop|, 1/|sigma2_gauss|))",
+    )
+
+
+def write_sigma_bounds(output_dir: Path, bounds: SigmaBounds) -> Path:
+    path = output_dir / SIGMA_BOUNDS_FILENAME
+    path.write_text(
+        json.dumps(asdict(bounds), indent=2, ensure_ascii=False) + "\n",
+        encoding="utf-8",
+    )
+    return path
+
+
+def load_sigma_bounds(output_dir: Path) -> SigmaBounds | None:
+    path = output_dir / SIGMA_BOUNDS_FILENAME
+    if not path.is_file():
+        return None
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        return SigmaBounds(**payload)
+    except (OSError, TypeError, ValueError) as exc:
+        print(f"warning: cannot read {path}: {exc}", file=sys.stderr)
+        return None
+
+
+def bounds_table_lines(bounds: SigmaBounds | None) -> list[str]:
+    lines = [
+        "## σ² 理论界（官方 bounds 逻辑）",
+        "",
+    ]
+    if bounds is None:
+        lines.extend(["- 未计算（`--no-bounds` 或非 sphere 数据集）。", ""])
+        return lines
+    lines.extend(
+        [
+            f"- 目标分布样本数：{bounds.n_samples}，固定 seed {bounds.seed}",
+            (
+                f"- 下界公式：`{bounds.lower_formula}`；"
+                f"平均最近邻距离 = {bounds.mean_nearest_neighbor:.6g}"
+            ),
+            (
+                f"- 上界公式：`{bounds.upper_formula}`；"
+                f"平均 Prop. 7 界 = {bounds.mean_prop_bound:.6g}，"
+                f"高斯曲率均值 = {bounds.gauss_curvature_mean:.6g}"
+            ),
+            "",
+            "| 项目 | σ² |",
+            "| --- | ---: |",
+            f"| 下界 σ²_LB | {bounds.lower_bound:.6g} |",
+            f"| 上界 σ²_UB | {bounds.upper_bound:.6g} |",
+            "",
+        ]
+    )
+    return lines
+
+
+def best_sigma_in_bounds(stats: MethodStats, bounds: SigmaBounds | None) -> str:
+    if stats.best is None or bounds is None or stats.method == "fom":
+        return "n/a"
+    inside = bounds.lower_bound <= stats.best.sig2 <= bounds.upper_bound
+    return "是" if inside else "否"
+
+
 def relative_run_dir(run: Any, results_root: Path) -> str:
     try:
         return str(run.run_dir.relative_to(results_root))
@@ -536,12 +707,16 @@ def best_table_lines(
     stats_by_method: dict[str, MethodStats],
     results_root: Path,
     title: str,
+    bounds: SigmaBounds | None = None,
 ) -> list[str]:
     lines = [
         f"## {title}",
         "",
-        "| 方法 | 最优 σ² | 最优 KS | seed | run_dir | 论文值 | KS/论文 | 论文 2× 内 |",
-        "| --- | ---: | ---: | ---: | --- | ---: | ---: | :---: |",
+        (
+            "| 方法 | 最优 σ² | 最优 KS | seed | run_dir | 论文值 | KS/论文 | "
+            "论文 2× 内 | σ² 在理论界内 |"
+        ),
+        "| --- | ---: | ---: | ---: | --- | ---: | ---: | :---: | :---: |",
     ]
     for method in METHOD_ORDER:
         stats = stats_by_method[method]
@@ -550,16 +725,17 @@ def best_table_lines(
         if best is None:
             lines.append(
                 f"| {METHOD_LABEL[method]} | n/a | n/a | n/a | n/a | {paper:g} | "
-                "n/a | n/a |"
+                "n/a | n/a | n/a |"
             )
             continue
         ratio = best.ks / paper
         within = "是" if best.ks <= 2.0 * paper else "否"
+        in_bounds = best_sigma_in_bounds(stats, bounds)
         lines.append(
             f"| {METHOD_LABEL[method]} | {fmt_sigma(best.sig2)} | "
             f"{fmt_value(best.ks)} | {best.seed} | "
             f"`{relative_run_dir(best, results_root)}` | {paper:g} | "
-            f"{ratio:.2f}× | {within} |"
+            f"{ratio:.2f}× | {within} | {in_bounds} |"
         )
     lines.append("")
     return lines
@@ -698,6 +874,7 @@ def write_comparison(
     *,
     midpoint: bool = False,
     precision: int | None = None,
+    bounds: SigmaBounds | None = None,
 ) -> Path:
     filename = "comparison_midpoint.md" if midpoint else "comparison.md"
     lines = ["# Sphere / correlated 分析对照表", ""]
@@ -725,7 +902,10 @@ def write_comparison(
             "",
         ]
     )
-    lines.extend(best_table_lines(stats_by_method, results_root, "最优结果"))
+    lines.extend(
+        best_table_lines(stats_by_method, results_root, "最优结果", bounds=bounds)
+    )
+    lines.extend(bounds_table_lines(bounds))
     sampling_label = "中点网格" if midpoint else "官方端点网格"
     lines.extend(curve_table_lines(stats_by_method, sampling_label))
     lines.extend(zero_sigma_table_lines(entries, results_root))
@@ -740,6 +920,11 @@ def write_comparison(
         ),
         "- 单 seed 时标准差为 0。",
         "- σ²=0 不进入 log 轴曲线，只在上表和 manifest 中报告。",
+        (
+            "- σ² 理论界按官方逻辑在目标分布样本上估计（论文使用 10^4 个样本）："
+            "下界为平均最近邻距离平方除以 3，上界为平均 "
+            "min(|σ²_Prop|, 1/|σ²_Gauss|)。"
+        ),
     ]
     if midpoint:
         notes.append(
@@ -813,7 +998,11 @@ def draw_density_panel(
     _set_sphere_axes(ax, show_y=show_y)
 
 
-def draw_ks_panel(ax: plt.Axes, stats_by_method: dict[str, MethodStats]) -> None:
+def draw_ks_panel(
+    ax: plt.Axes,
+    stats_by_method: dict[str, MethodStats],
+    bounds: SigmaBounds | None = None,
+) -> None:
     x_values: list[float] = []
     y_values: list[float] = []
     plotted = False
@@ -874,6 +1063,22 @@ def draw_ks_panel(ax: plt.Axes, stats_by_method: dict[str, MethodStats]) -> None
     else:
         upper = 0.05
     ax.set_ylim(0.0, upper)
+    if bounds is not None:
+        ax.axvline(
+            bounds.lower_bound,
+            color="black",
+            linestyle="--",
+            linewidth=1.2,
+            label=r"$\sigma^2$ bounds",
+        )
+        ax.axvline(
+            bounds.upper_bound,
+            color="black",
+            linestyle="--",
+            linewidth=1.2,
+        )
+        plotted = True
+
     ax.set_xlabel(r"$\sigma^2$")
     ax.set_ylabel("KS")
     if plotted:
@@ -888,6 +1093,8 @@ def write_figures(
     density_info: tuple[np.ndarray, str] | None,
     dataset: str,
     suffix: str = "",
+    bounds: SigmaBounds | None = None,
+    density_axes: Sequence[np.ndarray] | None = None,
 ) -> list[Path]:
     written: list[Path] = []
     figsize = (5.4, 4.8)
@@ -902,14 +1109,21 @@ def write_figures(
     if density_info is not None:
         density, title = density_info
         fig, ax = plt.subplots(figsize=figsize)
-        draw_density_panel(ax, latent_axes, density, title, dataset, show_y=True)
+        draw_density_panel(
+            ax,
+            density_axes if density_axes is not None else latent_axes,
+            density,
+            title,
+            dataset,
+            show_y=True,
+        )
         path = output_dir / f"optimal_nid_density{suffix}.png"
         fig.savefig(path, dpi=200, bbox_inches="tight")
         plt.close(fig)
         written.append(path)
 
     fig, ax = plt.subplots(figsize=(6.4, 4.8))
-    draw_ks_panel(ax, stats_by_method)
+    draw_ks_panel(ax, stats_by_method, bounds=bounds)
     path = output_dir / f"ks_vs_sigma2{suffix}.png"
     fig.savefig(path, dpi=200, bbox_inches="tight")
     plt.close(fig)
@@ -919,12 +1133,19 @@ def write_figures(
     draw_target_panel(axes[0], latent_axes, target)
     if density_info is not None:
         density, title = density_info
-        draw_density_panel(axes[1], latent_axes, density, title, dataset, show_y=False)
+        draw_density_panel(
+            axes[1],
+            density_axes if density_axes is not None else latent_axes,
+            density,
+            title,
+            dataset,
+            show_y=False,
+        )
     else:
         axes[1].text(0.5, 0.5, "no NID density", ha="center", va="center", fontsize=12)
         axes[1].set_xticks([])
         axes[1].set_yticks([])
-    draw_ks_panel(axes[2], stats_by_method)
+    draw_ks_panel(axes[2], stats_by_method, bounds=bounds)
     path = output_dir / f"reproduction_panel{suffix}.png"
     fig.savefig(path, dpi=200, bbox_inches="tight")
     plt.close(fig)
@@ -1196,6 +1417,7 @@ def write_midpoint_comparison(
     stats_by_method: dict[str, MethodStats],
     results_root: Path,
     precision: int,
+    bounds: SigmaBounds | None = None,
 ) -> Path:
     return write_comparison(
         output_dir,
@@ -1204,6 +1426,7 @@ def write_midpoint_comparison(
         results_root,
         midpoint=True,
         precision=precision,
+        bounds=bounds,
     )
 
 
@@ -1231,6 +1454,95 @@ def print_summary(
     print(f"outputs: {output_dir}")
 
 
+def _git_output(*args: str) -> str:
+    try:
+        return subprocess.check_output(
+            ["git", *args],
+            cwd=REPO_ROOT,
+            text=True,
+            stderr=subprocess.DEVNULL,
+        ).strip()
+    except (OSError, subprocess.CalledProcessError):
+        return ""
+
+
+def package_version(name: str) -> str:
+    try:
+        from importlib.metadata import version
+
+        return version(name)
+    except Exception:  # noqa: BLE001 - metadata is best effort
+        return "unknown"
+
+
+def best_summary(stats_by_method: dict[str, MethodStats]) -> dict[str, Any]:
+    summary: dict[str, Any] = {}
+    for method, stats in stats_by_method.items():
+        best = stats.best
+        summary[method] = (
+            None
+            if best is None
+            else {
+                "sig2": float(best.sig2),
+                "ks": float(best.ks),
+                "seed": int(best.seed),
+            }
+        )
+    return summary
+
+
+def write_analysis_meta(
+    args: argparse.Namespace,
+    runs: Sequence[RunRecord],
+    official_stats: dict[str, MethodStats],
+    bounds: SigmaBounds | None,
+    bounds_path: Path | None,
+    midpoint_stats: dict[str, MethodStats] | None,
+) -> Path:
+    status_counts: dict[str, int] = {}
+    for run in runs:
+        status_counts[run.status] = status_counts.get(run.status, 0) + 1
+    meta = {
+        "generated_at": dt.datetime.now().astimezone().isoformat(timespec="seconds"),
+        "command": shlex.join([sys.executable, *sys.argv]),
+        "argv": [str(value) for value in sys.argv],
+        "cwd": str(Path.cwd()),
+        "git": {
+            "commit": _git_output("rev-parse", "HEAD"),
+            "branch": _git_output("rev-parse", "--abbrev-ref", "HEAD"),
+            "dirty": bool(_git_output("status", "--porcelain")),
+        },
+        "environment": {
+            "python": sys.version.split()[0],
+            "platform": platform.platform(),
+            "numpy": package_version("numpy"),
+            "matplotlib": package_version("matplotlib"),
+            "scipy": package_version("scipy"),
+            "torch": package_version("torch"),
+        },
+        "results_root": str(args.results_root),
+        "output_dir": str(args.output_dir),
+        "dataset": args.dataset,
+        "latent": args.latent,
+        "midpoint": bool(args.midpoint),
+        "midpoint_precision": args.midpoint_precision,
+        "device": args.device,
+        "bounds": None if bounds is None else asdict(bounds),
+        "bounds_file": None if bounds_path is None else str(bounds_path),
+        "run_count": len(runs),
+        "run_status_counts": status_counts,
+        "official_best": best_summary(official_stats),
+        "midpoint_best": (
+            None if midpoint_stats is None else best_summary(midpoint_stats)
+        ),
+    }
+    path = args.output_dir / ANALYSIS_META_FILENAME
+    path.write_text(
+        json.dumps(meta, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+    )
+    return path
+
+
 def main() -> int:
     args = parse_args()
     if args.midpoint_precision < 2:
@@ -1249,10 +1561,30 @@ def main() -> int:
         method: aggregate_method(runs, method) for method in METHOD_ORDER
     }
 
+    bounds: SigmaBounds | None = None
+    bounds_path: Path | None = None
+    if not args.no_bounds:
+        try:
+            bounds = compute_sigma_bounds(
+                args.dataset, args.latent, args.bounds_samples, args.bounds_seed
+            )
+        except Exception as exc:  # noqa: BLE001 - analysis output still works
+            print(f"warning: cannot compute sigma^2 bounds: {exc}", file=sys.stderr)
+        if bounds is not None:
+            bounds_path = write_sigma_bounds(args.output_dir, bounds)
+            print(
+                f"sigma^2 bounds: lower={bounds.lower_bound:.6g} "
+                f"upper={bounds.upper_bound:.6g}"
+            )
+
     write_arrays(args.output_dir, stats_by_method)
     manifest_path = write_manifest(args.output_dir, runs, args.results_root)
     comparison_path = write_comparison(
-        args.output_dir, runs, stats_by_method, args.results_root
+        args.output_dir,
+        runs,
+        stats_by_method,
+        args.results_root,
+        bounds=bounds,
     )
 
     try:
@@ -1282,8 +1614,10 @@ def main() -> int:
             target,
             density_info,
             args.dataset,
+            bounds=bounds,
         )
 
+    midpoint_stats: dict[str, MethodStats] | None = None
     if args.midpoint:
         midpoint_results = evaluate_midpoints(runs, args, args.output_dir)
         midpoint_stats = {
@@ -1303,6 +1637,7 @@ def main() -> int:
             midpoint_stats,
             args.results_root,
             args.midpoint_precision,
+            bounds=bounds,
         )
 
         if latent_axes is not None and target is not None:
@@ -1313,6 +1648,7 @@ def main() -> int:
                     np.load(best_nid.density_path),
                     rf"NID (midpoint) $\sigma^2={best_nid.sig2:g}$",
                 )
+            theta_axis, phi_axis, _tm, _pm = midpoint_axes(args.midpoint_precision)
             write_figures(
                 args.output_dir,
                 midpoint_stats,
@@ -1321,13 +1657,19 @@ def main() -> int:
                 density_info,
                 args.dataset,
                 suffix="_midpoint",
+                bounds=bounds,
+                density_axes=[phi_axis, theta_axis],
             )
         print(f"midpoint manifest: {midpoint_manifest}")
         print(f"midpoint comparison: {midpoint_comparison}")
 
+    meta_path = write_analysis_meta(
+        args, runs, stats_by_method, bounds, bounds_path, midpoint_stats
+    )
     print_summary(runs, stats_by_method, args.output_dir)
     print(f"manifest: {manifest_path}")
     print(f"comparison: {comparison_path}")
+    print(f"meta: {meta_path}")
     return 0 if runs else 1
 
 
