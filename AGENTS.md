@@ -2,7 +2,7 @@
 
 ### Issue tracker
 
-本仓库的 issue 和 spec 以 Markdown 文件形式存放在 `.scratch/<feature>/` 下。详见 `docs/agents/issue-tracker.md`。
+本仓库的 issue 和 spec 存放在 GitHub `001eander/Inflation-Deflation` 的 Issues 中（使用 `gh` CLI）。详见 `docs/agents/issue-tracker.md`。
 
 ### Triage labels
 

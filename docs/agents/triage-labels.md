@@ -12,6 +12,5 @@
 
 当技能提到某个角色（例如「应用 AFK-ready triage 标签」）时，使用表中对应的标签字符串。
 
-`Status:` 行另有终态 `close`，不属于 triage 角色，表示 ticket 已关闭、不再领取或执行。
-
-若实际使用的词表不同，编辑「本仓库 tracker 中的标签」一列即可。
+这些标签已创建在 GitHub 仓库 `001eander/Inflation-Deflation`。若实际使用的词表不同，
+编辑「本仓库 tracker 中的标签」一列即可。
