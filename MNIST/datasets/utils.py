@@ -1,10 +1,10 @@
 import os
-import numpy as np
-import torch
-import requests
-import pandas as pd
-from matplotlib import pyplot as plt
 
+import numpy as np
+import pandas as pd
+import requests
+import torch
+from matplotlib import pyplot as plt
 from torch.utils.data import Dataset
 
 
@@ -52,7 +52,7 @@ def download_file_from_google_drive(id, dest):
 
 
 class NumpyDataset(Dataset):
-    """ Dataset for numpy arrays with explicit memmap support """
+    """Dataset for numpy arrays with explicit memmap support"""
 
     def __init__(self, *arrays, **kwargs):
 
@@ -94,7 +94,7 @@ class NumpyDataset(Dataset):
 
     @staticmethod
     def _load_array_from_file(filename, memmap_threshold_gb=None):
-        filesize_gb = os.stat(filename).st_size / 1.0 * 1024 ** 3
+        filesize_gb = os.stat(filename).st_size / 1.0 * 1024**3
         if memmap_threshold_gb is None or filesize_gb <= memmap_threshold_gb:
             data = np.load(filename)
         else:
@@ -123,9 +123,12 @@ class LabelledImageDataset(Dataset):
 
     def __len__(self):
         return self.x.shape[0]
-    
+
+
 import logging
+
 logger = logging.getLogger(__name__)
+
 
 class UnlabelledImageDataset(Dataset):
     def __init__(self, array, transform=None):
@@ -133,8 +136,8 @@ class UnlabelledImageDataset(Dataset):
         self.data = torch.from_numpy(array)
 
     def __getitem__(self, index):
-        img = self.data[index, ...] 
-        #logger.info('img with index %s',index)
+        img = self.data[index, ...]
+        # logger.info('img with index %s',index)
         if self.transform is not None:
             img = self.transform(img)
         return img, torch.tensor([0.0])
@@ -144,9 +147,17 @@ class UnlabelledImageDataset(Dataset):
 
 
 class CSVLabelledImageDataset(Dataset):
-    """ Based on https://pytorch.org/tutorials/beginner/data_loading_tutorial.html """
+    """Based on https://pytorch.org/tutorials/beginner/data_loading_tutorial.html"""
 
-    def __init__(self, csv_file, root_dir, label_key, filename_key, image_transform=None, label_transform=None):
+    def __init__(
+        self,
+        csv_file,
+        root_dir,
+        label_key,
+        filename_key,
+        image_transform=None,
+        label_transform=None,
+    ):
         """
         Args:
             csv_file (string): Path to the csv file with annotations.
@@ -181,12 +192,12 @@ class CSVLabelledImageDataset(Dataset):
 
 
 class Preprocess:
-    def __init__(self, num_bits, noise_type='uniform', sigma=1):
+    def __init__(self, num_bits, noise_type="uniform", sigma=1):
         self.num_bits = num_bits
-        self.num_bins = 2 ** self.num_bits
+        self.num_bins = 2**self.num_bits
         self.noise_type = noise_type
         self.sigma = sigma
-        
+
     def __call__(self, img):
         if img.dtype == torch.uint8:
             img = img.float()  # Already in [0,255]
@@ -194,12 +205,14 @@ class Preprocess:
             img = img * 255.0  # [0,1] -> [0,255]
 
         if self.num_bits != 8:
-            img = torch.floor(img / 2 ** (8 - self.num_bits))  # [0, 255] -> [0, num_bins - 1]
+            img = torch.floor(
+                img / 2 ** (8 - self.num_bits)
+            )  # [0, 255] -> [0, num_bins - 1]
 
         # Uniform dequantization.
-        if self.noise_type == 'uniform':
+        if self.noise_type == "uniform":
             img = img + torch.rand_like(img)
-        elif self.noise_type == 'gaussian':
+        elif self.noise_type == "gaussian":
             img = img + self.sigma * torch.rand(img.shape)
 
         return img
@@ -213,7 +226,7 @@ class Preprocess:
         return inputs
 
 
-class RandomHorizontalFlipTensor(object):
+class RandomHorizontalFlipTensor:
     """Random horizontal flip of a CHW image tensor."""
 
     def __init__(self, p=0.5):
@@ -226,4 +239,4 @@ class RandomHorizontalFlipTensor(object):
         return img
 
     def __repr__(self):
-        return self.__class__.__name__ + "(p={})".format(self.p)
+        return self.__class__.__name__ + f"(p={self.p})"

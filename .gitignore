@@ -361,3 +361,25 @@ MigrationBackup/
 
 # Fody - auto-generated XML schema
 FodyWeavers.xsd
+
+# Python environments (uv)
+.venv/
+venv/
+uv.lock
+# Reproduction logs: keep directory placeholders, ignore contents
+!logs/
+logs/*
+!logs/.gitkeep
+!logs/lsf/
+logs/lsf/*
+!logs/lsf/.gitkeep
+!logs/jobs/
+logs/jobs/*
+!logs/jobs/.gitkeep
+
+# Reproduction outputs: keep the analysis placeholder, ignore run artifacts
+outputs/*
+!outputs/.gitkeep
+!outputs/analysis/
+outputs/analysis/*
+!outputs/analysis/.gitkeep

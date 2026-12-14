@@ -1,0 +1,57 @@
+                                              H ORVAT AND P FISTER
+
+
+
+
+                                                    i       µi        mi
+                                                    1       0.1       0.1
+                                                    2       0.5       0.8
+                                                    3       0.8       0.8
+
+                           Table 9: Mixture parameters of von Mises on swiss roll.
+
+
+
+                                                        i     µi
+                                                        1      0
+                                                        2     − π2
+                                                                  π
+                                                        3         2
+                                                        4         π
+
+                           Table 10: Mixture parameters of von Mises on SO(2).
+
+
+B.3 Density estimation on MNIST digit 1
+
+For fair comparison, we tried to use the same architectures for the IID and M−flow. As the latter
+requires to invert the flow during training, we have used rational-quadratic splines12 for the flows
+which can be efficiently inverted, see Durkan et al. (2019) and table 11. Note that the M−flow
+learns the latent density using an additional flow fφ after learning to reconstruct the data using fψ ,
+see Brehmer and Cranmer (2020).
+
+                                 flow fψ                                    flow hφ
+ model       # couplings    coupling type                     # couplings   coupling type                  #paramters
+ IID         10             spline with B = 11,K = 10         -             -                              14M
+ M-flow      10             spline with B = 11,K = 10         10            spline with B = 11,K = 10      14.3M
+
+
+               Table 11: Architectures for standard IID and M−flow on MNIST digit 1.
+
+
+    We train on 100 epochs with a batch size of 100, and take the model yielding the best result on
+the validation set (10% of training set). We use AdamW optimizer (Loshchilov and Hutter (2017))
+and anneal the learning rate to 0 after 100 epochs using a cosine schedule (Loshchilov and Hutter
+(2016)).
+    We apply weight decay with a prefactor of 10−6 without dropout. Furthermore, a L2 −regularization
+on the latent variable with a prefactor of 0.01 was used to stabilize the training.
+
+
+12. An interval [−B, B] is split into K equidistant bins, and on each subinterval, a rational-quadratic spline is defined
+    such that the derivatives are continuous at the boundary points. The parameters of the splines are again outcomes of
+    neural networks. We refer to B as the spline range and K as the bin size in the following. Outside of the interval
+    [−B, B], the transformation is set to the identity.
+
+
+                                                             30
+

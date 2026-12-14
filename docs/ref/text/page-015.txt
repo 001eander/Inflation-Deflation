@@ -1,0 +1,69 @@
+ D ENSITY ESTIMATION ON LOW- DIMENSIONAL MANIFOLDS : AN INFLATION - DEFLATION APPROACH
+
+
+
+
+5.1.2 N OISE DEPENDENCE AND HIGHER EMBEDDING DIMENSIONS
+
+To measure the dependence of our method on the magnitude of noise, we iterate this experiment
+for various values of σ 2 and estimate the Kolmogorov-Smirnov (KS) statistics. In Figure 4, we
+display the KS values depending on different levels of noise, for the NID (blue) and IID (orange)
+methods compared with the ground truth von Mises distribution. Also, we embed the circle into
+higher dimensions D = 5, 10, 15, 20 and repeat this experiment. The result for D = 2 and D = 20
+are shown in the first row (left and right).7 We add the performance of the FOM model (which is
+independent of σ 2 ) horizontally. Besides, we depict the lower and upper bound for σ 2 from section
+3.3 with dashed vertical lines. In the lower-left image, we show the optimal KS values obtained
+for both models depending on D. The lower-right image shows the corresponding σ 2 for those
+optimal KS. In bright, the optimal average σ 2 is shown whereas the dark regions are the minimum
+respectively maximum values for σ 2 such that we outperformed the FOM benchmark. We note that
+for both cases, the averaged optimal σ 2 is within the predicted bounds for σ 2 (depicted as dashed
+black horizontal lines). The optimal KS values do not change much depending on D, and the NID
+
+
+
+                                        D=2                                 0.8
+                                                                                                        D=20
+            0.8                                             NID                                                             NID
+                                                            IID                                                             IID
+            0.6                                             FOM             0.6                                             FOM
+
+        KS  0.4                                                       KS    0.4
+
+            0.2                                                             0.2
+
+            0.0                                                             0.0
+                      10 8       10 6        10 4   10 2   100                        10 8       10 6        10 4   10 2   100
+                                              2                                                               2
+
+                                                           NID *           10 1                                            NID *
+          0.020                                            IID *
+                                                           FOM
+                                                                      2
+                                                                           10 4
+          0.015
+      KS
+          0.010                                                                                                             IID *
+                                                                           10 1
+          0.005
+                                                                      2
+                                                                           10 4
+          0.000
+                  2          5          10          15           20               2          5          10          15           20
+                                             D                                                               D
+
+
+Figure 4: KS values for the NG- (blue) and IID-noise method (orange) depending on σ 2 ∈
+[10−9 , 10] and the embedding dimension D = 5, 10, 15, 20 in log-scale. For D = 2 (top left)
+and D = 20 (top right), the two vertical lines represent the lower and upper bound for σ 2 estimated
+according to Chapter ?? with 10K samples. We plot horizontally the KS value obtained from FOM.
+Bottom left: Optimal KS values depending on D. Bottom right: Optimal averaged σ 2 such that
+optimal KS is obtained (bright). The maximum and minimum σ 2 such that the FOM benchmark
+is outperformed (dark). The dashed horizontal lines are again the theoretical bounds. We used 10
+seeds for the error bars and plot in log-scale.
+
+                                                                                      D−d
+ 7. Note that the scaling factor depends on D, qn (x|x) = 1/(2πσ 2 )                   2     .
+
+
+                                                                      15
+

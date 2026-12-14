@@ -1,0 +1,55 @@
+                                                             H ORVAT AND P FISTER
+
+
+
+
+                                               2 = 0.01
+                     Isotropic Inflation                         Normal Inflation                                    FOM
+            3                                           3                                         3
+            2                                           2                                         2
+            1                                           1                                         1
+            0                                           0                                         0
+            1                                           1                                         1
+            2                                           2                                         2
+            3                                           3                                         3
+                 0        1   2     3              4         0       1    2   3              4         0         1    2    3               4
+                                            true                                      true                                          true
+           1.0                              IID        1.0                            NID        1.0                                FOM
+           0.8                                         0.8                                       0.8
+     (z)   0.6                                         0.6                                       0.6
+           0.4                                         0.4                                       0.4
+           0.2                                         0.2                                       0.2
+           0.0                                         0.0                                       0.0
+                      1       0         1                        1        0       1                          1        0        1
+                              z                                           z                                           z
+
+                                                   2 = 1.0
+                     Isotropic Inflation                         Normal Inflation                          Normal 2 Inflation
+            3                                           3                                         3
+            2                                           2                                         2
+            1                                           1                                         1
+            0                                           0                                         0
+            1                                           1                                         1
+            2                                           2                                         2
+            3                                           3                                         3
+                 0        1   2     3              4         0       1    2   3              4         0         1    2    3               4
+                                            true                                      true                                     true
+           1.0                              IID        1.0                            NID        1.0                            2     ID
+           0.8                                         0.8                                       0.8
+     (z)   0.6                                         0.6                                       0.6
+           0.4                                         0.4                                       0.4
+           0.2                                         0.2                                       0.2
+           0.0                                         0.0                                       0.0
+                      1       0         1                        1        0       1                          1        0        1
+                              z                                           z                                           z
+
+Figure 3: Learned densities for σ 2 = 0.01 (above) and σ 2 = 1 (below), respectively. First row:
+Samples used for training the respective model: IID (left), NID (middle), FOM/ χ2 (right). The
+black line depicts the manifold X (a circle with radius 3) and the colors code the value of p∗ (x).
+Second row: Colored line: Learned density π̂u (u) according to equation (10) multiplied by 3.
+Blackline: ground truth von Mises distribution.
+
+
+
+                                                                         14
+

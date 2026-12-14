@@ -1,0 +1,59 @@
+                                        H ORVAT AND P FISTER
+
+
+
+
+Remark 2
+
+(i) Note that p∗ (x) is uniquely determined by the pair (π, f ). For another embedding f 0 = f ◦ φ
+    with φ being a diffeomorphism , the pair (π 0 , f 0 ) with π 0 = π ◦ φ−1 induces the same density
+    p∗ (x). Hence, p∗ (x) does not depend on the specific embedding.
+
+(ii) The density p∗ (x) is with respect to the volume form dV (x) = |det Gf (x)|du, i.e. one can
+                                                                      p
+
+     calculate  probabilities
+                           R such    as PX (A) for measurable A ⊂ X as follows: P(X ∈ A) =
+                                ∗ (x)dV (x). Viewing p∗ (x)dV as a differential d−form, we may say
+     R
+              π
+      f −1 (A) u (u)du =    A p
+     that the volume form dV is induced by the Euclidean metric in RD .
+
+3. Methods
+To solve Problem 1, we want to exploit the universality of NFs. We want to inflate X such that the
+inflated manifold X̃ becomes diffeomorphic to a set U on which a simple density exists. By doing
+so, this allows us to learn the inflated density q(x̃), x̃ ∈ RD , exactly using a single NF, see Section
+2. Then, given such an estimator for the modified density, we approximate p∗ (x) and give sufficient
+conditions when this approximation is exact.
+
+3.1 The Inflation step
+Given a sample x of X, if we add some noise E ∈ RD to it, the resulting new random variable
+X̃ = X + E has the following density
+                                               Z
+                                     q(x̃) =       q(x̃|x)dPX (x),                                  (4)
+                                               X
+
+whee q(x̃|x) is the noise density. Denote the tangent space in x as Tx and the normal space as Nx .
+By definition, Nx is the orthogonal complement of Tx . Therefore, we can decompose the noise E
+into its tangent and normal component, E = Et + En . In the following, we consider noise in the
+normal space only, i.e. Et = 0, and denote the density of the resulting random variable as qn (x̃).
+The corresponding noise density qn (x̃|x) has mean x and domain Nx . We denote  S the support of
+qn (·|x) by Nqn (·|x) . The random variable X̃ = X + En is now defined on X = x∈X Nqn (·|x) . We
+                                                                            e
+want Xe to be diffeomorphic to a set U on which a known density can be defined.
+     From a generative perspective, a sample x̃ from the random variable Xe is obtained in the fol-
+lowing way:
+
+1. sampling from the prior: u ∼ πu (u) and v ∼ πv (v)
+
+2. mapping to the inflated manifold: x̃n = x + Au v,
+
+where πv is the noise generating latent density in RD−d , and Au ∈ RD × RD−d is the matrix with
+columns consisting of normal vectors spanning the normal space in x = f (u). Without loss of
+generality, we can choose an orthonormal basis for Nx such that det ATu Au = 1.
+
+Example 1
+
+                                                    4
+

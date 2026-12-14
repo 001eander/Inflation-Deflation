@@ -1,0 +1,57 @@
+                                     H ORVAT AND P FISTER
+
+
+
+
+References
+Chi Au and Judy Tam. Transforming variables using the dirac generalized function. The American
+  Statistician, 53(3):270–272, 1999. doi: 10.1080/00031305.1999.10474472. URL https://
+  www.tandfonline.com/doi/abs/10.1080/00031305.1999.10474472.
+
+Jan Jetze Beitler, Ivan Sosnovik, and Arnold Smeulders. Pie: Pseudo-invertible encoder. 2018.
+
+Clément Berenfeld and Marc Hoffmann. Density estimation on an unknown submanifold. arXiv
+  preprint arXiv:1910.08477, 2019.
+
+Johann Brehmer and Kyle Cranmer. Flows for simultaneous manifold learning and density estima-
+  tion. Advances in Neural Information Processing Systems, 33, 2020.
+
+Edmond Cunningham, Renos Zabounidis, Abhinav Agrawal, Ina Fiterau, and Daniel Sheldon. Nor-
+  malizing flows across dimensions. arXiv preprint arXiv:2006.13070, 2020.
+
+Nicola De Cao, Wilker Aziz, and Ivan Titov. Block neural autoregressive flow. In Uncertainty in
+  Artificial Intelligence, pages 1263–1273. PMLR, 2020.
+
+Manfredo P Do Carmo. Differential geometry of curves and surfaces: revised and updated second
+ edition. Courier Dover Publications, 2016.
+
+Conor Durkan, Artur Bekasov, Iain Murray, and George Papamakarios. Neural spline flows. In
+  Advances in Neural Information Processing Systems, pages 7511–7522, 2019.
+
+Elena Facco, Maria d’Errico, Alex Rodriguez, and Alessandro Laio. Estimating the intrinsic dimen-
+  sion of datasets by a minimal neighborhood information. Scientific reports, 7(1):1–8, 2017.
+
+Charles Fefferman, Sanjoy Mitter, and Hariharan Narayanan. Testing the manifold hypothesis.
+  Journal of the American Mathematical Society, 29(4):983–1049, 2016.
+
+Wendelin Feiten, Muriel Lang, and Sandra Hirche. Rigid motion estimation using mixtures of
+ projected gaussians. In Proceedings of the 16th International Conference on Information Fusion,
+ pages 1465–1472. IEEE, 2013.
+
+Robert J Geller. Earthquake prediction: a critical review. Geophysical Journal International, 131
+  (3):425–450, 1997.
+
+Mevlana C Gemici, Danilo Rezende, and Shakir Mohamed. Normalizing flows on riemannian
+ manifolds. arXiv preprint arXiv:1611.02304, 2016.
+
+Thomas Hamelryck, John T Kent, and Anders Krogh. Sampling realistic protein conformations
+  using local structural bias. PLoS Comput Biol, 2(9):e131, 2006.
+
+Matthias Hein and Jean-Yves Audibert. Intrinsic dimensionality estimation of submanifolds
+ in rd. In Proceedings of the 22nd International Conference on Machine Learning, ICML
+ ’05, page 289–296, New York, NY, USA, 2005. Association for Computing Machinery.
+ ISBN 1595931805. doi: 10.1145/1102351.1102388. URL https://doi.org/10.1145/
+ 1102351.1102388.
+
+                                               36
+

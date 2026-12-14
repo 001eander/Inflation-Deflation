@@ -1,0 +1,19 @@
+ D ENSITY ESTIMATION ON LOW- DIMENSIONAL MANIFOLDS : AN INFLATION - DEFLATION APPROACH
+
+
+
+
+to capture p(u) for u close to 0 which corresponds to the chosen singularity point (see point 5. in
+the standard procedure description). For σ 2 = 1, we see a significant drop in the performance of
+the Gaussian model. Although the manifold is significantly disturbed, the normal noise model still
+learns the density almost perfectly 6 , so does the normal χ2 −noise model, as predicted by theorem
+4.
+
+
+
+
+ 6. Note that our method still depends on how well an NF can learn the inflated distribution.
+
+
+                                                          13
+

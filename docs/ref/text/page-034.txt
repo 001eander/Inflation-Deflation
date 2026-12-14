@@ -1,0 +1,51 @@
+                                                    H ORVAT AND P FISTER
+
+
+
+
+Figure 11: A: Learned latent density using NID (orange) on top of target latent density (blue). B:
+Learned latent density using IID (orange) on top of target latent density (blue). C: KS vs. σ 2 plot
+for IID and NID (we used 3 seeds for the error bars) with the KS value of FOM as horizontal line.
+Table in C: Optimal KS values for the different models. Vertical Lines in C: Lower and upper
+bound (see point 5. of the standard procedure).
+
+
+                     flow with Gaussian 2 = 0.1 dequantization                                IID with no dequantization
+                                                                      0.0014          0
+                     0
+         0.14        1                                                                1
+                     2                                                0.0012          2
+                     3                                                                3
+         0.12        4                                                                4
+                     5                                                0.0010          5
+         0.10        6                                                                6
+                     7                                                                7
+                     8                                                0.0008          8
+         0.08        9                                                                9
+                                                                      0.0006
+         0.06
+
+         0.04                                                         0.0004
+
+         0.02                                                         0.0002
+
+         0.00                                                         0.0000
+                50       40   30   20     10    0     10   20                  1000       0      1000   2000    3000   4000   5000
+
+
+Figure 12: Log likelihoods on various MNIST test digits using M−flow (left) and IID (right)
+trained on digit 1 only.
+
+
+B.4 Manifold Flow for the mixture of von Mises distributions on S 2
+In this Subsection, we apply the manifold flow, see Section 4, on a mixture of von Mises distri-
+butions on a sphere. We do not attempt to find the optimal hyperparameters and training settings
+(such as batch- and training size, optimization method, or training scheduler) to maximize the per-
+formance.
+    The manifold flow (MF) proposed by Brehmer and Cranmer, 2020 uses two flows, one for
+encoding the data manifold to the latent space, and another for learning the latent density. To avoid
+calculating the Gram determinant of the encoding flow, they proposed different training procedures,
+an alternating, and a sequential (see Section 4 for more details). In Figure 13, we show that both
+
+                                                                 34
+

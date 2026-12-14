@@ -1,0 +1,15 @@
+ D ENSITY ESTIMATION ON LOW- DIMENSIONAL MANIFOLDS : AN INFLATION - DEFLATION APPROACH
+
+
+
+
+Figure 10: Columns A and B: Target density in data (A ) and latent space (B ) for various manifolds
+and different latent distributions. Column C: Best learned density using our method with NID.
+Column D: Best learned density using our method with IID. Column D: Learned density using
+FOM.
+
+
+
+
+                                                33
+

@@ -1,0 +1,54 @@
+                                      H ORVAT AND P FISTER
+
+
+
+
+B.1 Technical details for circle experiments
+
+We use a BNAF (Block Neural Autoregressive Flow) to learn the inflated density, see table 3 for the
+details. There, we report the number of hidden layers, hidden dimensions (which scales with the
+dimensionality of the embedding space), total parameters of the model, and, finally, the number of
+gradient steps (iterations).
+   For the FOM and χ2 −noise models, we use the same architecture as for the D = 2 case.
+
+
+
+
+ Data dimension     hidden layers   hidden dimension     total parameters   iterations
+        2                3                100                 31,204          70000
+        5                3                250                192,010          70000
+       10                3                 500               764,000          70000
+       15                3                 750              1,716,030        100000
+       20                3                1000              3,048,040        100000
+
+                          Table 3: BNAF details for circle experiments.
+
+
+
+
+B.2 Technical details for density estimation tasks
+
+We use a BNAF (Block Neural Autoregressive Flow) to learn the inflated density, see table 4 for the
+details. There, we report the number of hidden layers, hidden dimensions, total parameters of the
+model, and, finally, the number of gradient steps (iterations).
+
+
+
+
+ Data dimension     hidden layers   hidden dimension     total parameters   iterations
+        1                6                210                 31,204          50000
+        2                6                210                268,384          50000
+        3                6                210                268,806          50000
+        4                6                200                244,408          50000
+
+                    Table 4: BNAF details for density estimation experiments.
+
+
+
+
+B.2.1 L ATENT DENSITIES
+
+In table 5 we show the latent densities used in the experiments in order of appereance.
+
+                                                28
+

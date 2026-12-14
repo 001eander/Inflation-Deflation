@@ -1,0 +1,62 @@
+# Main batch: the 52 sphere / correlated NID/IID runs left after the pilot.
+# Pilot 451357 already produced NID@1e-3, IID@1e-3 and FOM, so sigma^2=0.001 is
+# absent from both method lists. All rows are sphere / correlated and are placed
+# before any future non-correlated work; NID (the headline curve) comes first.
+# Columns are tab-separated:
+#   run_id  method  dataset  latent  noise_type  sig2  seed  array_index  entrypoint  chunk
+# method=nid|iid use main_cluster.py and select sig2 through SLURM_ARRAY_TASK_ID
+# (1-based index into the official sigma list). chunk=1..5 splits the flat list
+# into contiguous blocks of 11/11/10/10/10 runs for five 4-GPU jobs.
+# Do not edit sig2 formatting: official code writes sig2_<str(float)>_seed_<seed>.
+main_nid_sig2_0	nid	sphere	correlated	normal	0	2	1	main_cluster.py	1
+main_nid_sig2_1e-09	nid	sphere	correlated	normal	1e-09	2	2	main_cluster.py	1
+main_nid_sig2_5e-09	nid	sphere	correlated	normal	5e-09	2	3	main_cluster.py	1
+main_nid_sig2_1e-08	nid	sphere	correlated	normal	1e-08	2	4	main_cluster.py	1
+main_nid_sig2_5e-08	nid	sphere	correlated	normal	5e-08	2	5	main_cluster.py	1
+main_nid_sig2_1e-07	nid	sphere	correlated	normal	1e-07	2	6	main_cluster.py	1
+main_nid_sig2_5e-07	nid	sphere	correlated	normal	5e-07	2	7	main_cluster.py	1
+main_nid_sig2_1e-06	nid	sphere	correlated	normal	1e-06	2	8	main_cluster.py	1
+main_nid_sig2_5e-06	nid	sphere	correlated	normal	5e-06	2	9	main_cluster.py	1
+main_nid_sig2_1e-05	nid	sphere	correlated	normal	1e-05	2	10	main_cluster.py	1
+main_nid_sig2_5e-05	nid	sphere	correlated	normal	5e-05	2	11	main_cluster.py	1
+main_nid_sig2_0.0001	nid	sphere	correlated	normal	0.0001	2	12	main_cluster.py	2
+main_nid_sig2_0.0005	nid	sphere	correlated	normal	0.0005	2	13	main_cluster.py	2
+main_nid_sig2_0.005	nid	sphere	correlated	normal	0.005	2	15	main_cluster.py	2
+main_nid_sig2_0.01	nid	sphere	correlated	normal	0.01	2	16	main_cluster.py	2
+main_nid_sig2_0.05	nid	sphere	correlated	normal	0.05	2	17	main_cluster.py	2
+main_nid_sig2_0.1	nid	sphere	correlated	normal	0.1	2	18	main_cluster.py	2
+main_nid_sig2_0.25	nid	sphere	correlated	normal	0.25	2	19	main_cluster.py	2
+main_nid_sig2_0.5	nid	sphere	correlated	normal	0.5	2	20	main_cluster.py	2
+main_nid_sig2_1.0	nid	sphere	correlated	normal	1.0	2	21	main_cluster.py	2
+main_nid_sig2_2.0	nid	sphere	correlated	normal	2.0	2	22	main_cluster.py	2
+main_nid_sig2_3.0	nid	sphere	correlated	normal	3.0	2	23	main_cluster.py	2
+main_nid_sig2_4.0	nid	sphere	correlated	normal	4.0	2	24	main_cluster.py	3
+main_nid_sig2_6.0	nid	sphere	correlated	normal	6.0	2	25	main_cluster.py	3
+main_nid_sig2_8.0	nid	sphere	correlated	normal	8.0	2	26	main_cluster.py	3
+main_nid_sig2_10.0	nid	sphere	correlated	normal	10.0	2	27	main_cluster.py	3
+main_iid_sig2_0	iid	sphere	correlated	gaussian	0	2	1	main_cluster.py	3
+main_iid_sig2_1e-09	iid	sphere	correlated	gaussian	1e-09	2	2	main_cluster.py	3
+main_iid_sig2_5e-09	iid	sphere	correlated	gaussian	5e-09	2	3	main_cluster.py	3
+main_iid_sig2_1e-08	iid	sphere	correlated	gaussian	1e-08	2	4	main_cluster.py	3
+main_iid_sig2_5e-08	iid	sphere	correlated	gaussian	5e-08	2	5	main_cluster.py	3
+main_iid_sig2_1e-07	iid	sphere	correlated	gaussian	1e-07	2	6	main_cluster.py	3
+main_iid_sig2_5e-07	iid	sphere	correlated	gaussian	5e-07	2	7	main_cluster.py	4
+main_iid_sig2_1e-06	iid	sphere	correlated	gaussian	1e-06	2	8	main_cluster.py	4
+main_iid_sig2_5e-06	iid	sphere	correlated	gaussian	5e-06	2	9	main_cluster.py	4
+main_iid_sig2_1e-05	iid	sphere	correlated	gaussian	1e-05	2	10	main_cluster.py	4
+main_iid_sig2_5e-05	iid	sphere	correlated	gaussian	5e-05	2	11	main_cluster.py	4
+main_iid_sig2_0.0001	iid	sphere	correlated	gaussian	0.0001	2	12	main_cluster.py	4
+main_iid_sig2_0.0005	iid	sphere	correlated	gaussian	0.0005	2	13	main_cluster.py	4
+main_iid_sig2_0.005	iid	sphere	correlated	gaussian	0.005	2	15	main_cluster.py	4
+main_iid_sig2_0.01	iid	sphere	correlated	gaussian	0.01	2	16	main_cluster.py	4
+main_iid_sig2_0.05	iid	sphere	correlated	gaussian	0.05	2	17	main_cluster.py	4
+main_iid_sig2_0.1	iid	sphere	correlated	gaussian	0.1	2	18	main_cluster.py	5
+main_iid_sig2_0.25	iid	sphere	correlated	gaussian	0.25	2	19	main_cluster.py	5
+main_iid_sig2_0.5	iid	sphere	correlated	gaussian	0.5	2	20	main_cluster.py	5
+main_iid_sig2_1.0	iid	sphere	correlated	gaussian	1.0	2	21	main_cluster.py	5
+main_iid_sig2_2.0	iid	sphere	correlated	gaussian	2.0	2	22	main_cluster.py	5
+main_iid_sig2_3.0	iid	sphere	correlated	gaussian	3.0	2	23	main_cluster.py	5
+main_iid_sig2_4.0	iid	sphere	correlated	gaussian	4.0	2	24	main_cluster.py	5
+main_iid_sig2_6.0	iid	sphere	correlated	gaussian	6.0	2	25	main_cluster.py	5
+main_iid_sig2_8.0	iid	sphere	correlated	gaussian	8.0	2	26	main_cluster.py	5
+main_iid_sig2_10.0	iid	sphere	correlated	gaussian	10.0	2	27	main_cluster.py	5

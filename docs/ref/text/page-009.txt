@@ -1,0 +1,52 @@
+ D ENSITY ESTIMATION ON LOW- DIMENSIONAL MANIFOLDS : AN INFLATION - DEFLATION APPROACH
+
+
+
+
+Theorem 8 Let X ⊂ RD be a closed d-dimensional manifold. If X has a positive reach num-
+ber τX , then X is Q−normally reachable where Q := {qn (·|x)}x∈X is the collection of uni-
+form distributions on a ball with radius τX , i.e. qn (x̃|x) = Uniform(B(x, τX ) ∩ Nx ) where
+B(x, τX ) = {y ∈ RD , s.t. ||x − y||2 < τX } denotes the D−dimensional ball with radius τX
+and center x.
+To appreciate theorem 8, we refer to the Tubular Neighborhood theorem, which states that every
+smooth and compact manifold has positive reach (see e.g. Lee (2019) for a proof).
+
+4. Related work
+Here, we give an overview of methods based on NFs for density estimation on low-dimensional
+manifolds. One direction of research concentrates on densities defined on a given manifold, such
+as spheres, tori or hyperboloids (Rezende and Mohamed, 2015,Rezende et al., 2020, Mathieu and
+Nickel, 2020, Lou et al., 2020). Orthogonal to that direction, Brehmer and Cranmer, 2020, Beitler
+et al., 2018, Kim et al., 2020, Cunningham et al., 2020 do not rely on an explicit chart while focusing
+on improving the generative ability. From the latter works, only Brehmer and Cranmer (2020) learn,
+in theory, the density on the manifold p∗ (x) exactly.
+     Cunningham et al., 2020 assume that data live on a noisy, i.e. inflated manifold and propose to
+learn a stochastic inverse q(z|x̃) of the generator q(x̃|z). To train the parameters of q(x̃|z), they rely
+on variational inference making this approach a special case of a Variational Auto Encoder. Their
+injective noisy flow improves the sampling quality compared to a baseline NF and, in addition,
+learns a latent representation. However, by construction, they only learn the inflated distribution
+q(x̃).
+     Kim et al., 2020 follow our methodology closely by inflating the manifold so that a usual NF
+can be used to learn the inflated density. For each sample x, they first draw a value c uniformly
+on [0, 0.1], and then add a sample ν from N (0, c2 ID ) to x, i.e. x̃ = x + ν. They learn the
+conditional distribution of the inflated manifold, q(x̃|c), allowing for sampling on the manifold by
+setting c = 0. Their method does not require any knowledge of the manifold (neither the chart,
+nor the dimensionality), and improve 3D point cloud generation. However, they don’t provide a
+deflation of the inflated distribution, and thus don’t learn p∗ (x) exactly.
+     Beitler et al., 2018 propose to use different reference measures for the flow to encode the relevant
+manifold and irrelevant off-manifold directions. They propose to model the first d latent variables,
+say u, of the flow as standard Gaussian and the remaining D − d variables, say v, as a diagonal
+Gaussian with small variance. The hope is that maximum likelihood training is sufficient to encode
+the manifold in the first d components, so that a sampling procedure where the remaining D − d
+components are set to 0, i.e. v = 0, would produce samples on the manifold. The gist is very
+similar to our idea expressed in equation (7). However, in general, this does not lead to the right
+density on the manifold, as explained in a footnote on page 4 in Brehmer and Cranmer, 2020,
+which justifies the name Pseudo-invertible encoder (PIE). Nevertheless, as noted by Brehmer and
+Cranmer, 2020, it is surprising that ”somehow in practice learning dynamics and the inductive bias
+of the model seem to couple in a way that favor an alignment of the level set v = 0 with the data
+manifold. Understanding these dynamics better would be an interesting research goal.” Our work
+gives a theoretical explanation of why the PIE-model favors that alignment: When adding noise
+with small magnitude to the dataset (e.g. dequantization for images), the resulting density can be
+well approximated by a product of p∗ (x) and the noise distribution q(x̃|x), such that treating the
+
+                                                    9
+

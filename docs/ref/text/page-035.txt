@@ -1,0 +1,46 @@
+ D ENSITY ESTIMATION ON LOW- DIMENSIONAL MANIFOLDS : AN INFLATION - DEFLATION APPROACH
+
+
+
+
+methods learn the density reasonable good (top left and right). However, if we add Gaussian noise
+with magnitude 0.01 to the dataset, the two training schemes lead to very different results (bottom
+left and right). This illustrates the drawback of not having a unified maximum likelihood objective.
+We used the same model and training settings as for a similar dataset (a two-dimensional manifold
+embedded in R3 ) studied in Brehmer and Cranmer, 2020.
+
+
+
+
+                             Alternate                           Sequential
+
+
+
+
+               z2  2                               z2
+
+
+
+                   00                          2        0                           2
+                                 z1                                  z1
+                        Alternate with noise                Sequential with noise
+
+
+
+
+               z2  2                               z2
+
+
+
+                   00                          2        0                           2
+                                 z1                                  z1
+
+
+Figure 13: Performance of MF on the mixture of von Mises distributions on a sphere (top) and noisy
+sphere (bottom), using different training schemes (alternating left, and sequential right).
+
+
+
+
+                                                   35
+

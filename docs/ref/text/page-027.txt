@@ -1,0 +1,60 @@
+ D ENSITY ESTIMATION ON LOW- DIMENSIONAL MANIFOLDS : AN INFLATION - DEFLATION APPROACH
+
+
+
+
+                                  1                       σ2
+           pσ (x) ≈              D−d           (πu (u0 ) + ||πu00 (u0 )       (JfT Jf )−1 ||+ )
+                                                          2
+                                       p
+                      (2πσ 2 )    2     det Gf
+                                  1                            σ2
+                  =              D−d           πu (u0 )(1 +          ||πu00 (u0 )     (JfT Jf )−1 ||+ )   (39)
+                                                            2π  (u )
+                                       p
+                      (2πσ 2 )    2     det Gf                 u 0
+
+
+We assume now
+                                     σ2
+                                            ||π 00 (u0 )    (JfT Jf )−1 ||+  1.                          (40)
+                                   2πu (u0 ) u
+                      D−d
+Note that 1/(2πσ 2 ) 2 from equation (39) is exactly the normalization constant obtained when
+                                                                                     D−d
+inflating the manifold with Gaussian noise in the normal space, qn (x|x) = 1/(2πσ 2 ) 2 . What
+follows is that limσ→0 pσ (x)/qn (x|x) = p∗ (x) as we wanted to show.
+
+A.5 Proof of theorem 8
+The result follows directly from the definition of the reach number τX of X . It is defined as
+the supremum of all r ≥ 0 such that the orthogonal projection prX on X is well-defined on the
+r−neighbourhood X r of X ,
+
+                                        X r := {x̃ ∈ RD | dist(x̃, X ) ≤ r}                               (41)
+
+where dist(x̃, X ) denotes the distance of x̃ to X . Thus,
+
+  τX = sup r ≥ 0 | ∀x̃ ∈ RD , dist(x̃, X ) ≤ r =⇒ ∃!x ∈ X s.t. dist(x̃, X ) = ||x̃ − x|| , (42)
+          
+
+
+see Definition 2.1. in Berenfeld and Hoffmann (2019). By assumption τX > 0. Thus for all
+x̃ ∈ X τX we have that x := prX (x̃) is unique. Since X is a closed manifold, it must hold that
+x̃ ∈ Nx where Nx denotes the normal space in x. Let the noise generating distributions be a
+uniform distribution on the ball with radius τX , thus
+
+                                  qn (x̃|x) = Uniform(x̃; B(x, τX ) ∩ Nx ),                               (43)
+
+whereSB(x, τX ) denotes a D−dimensional ball with radius τX and center x. Then, we have for
+Xe = x∈X Nqn (·|x) that
+                                       Xe = X τX .                                     (44)
+
+Thus, X is Q−normally reachable where Q := {qn (·|x)}x∈X .
+
+Appendix B. Experiments
+For all expriments, we use Adam optimizer with an initial learning rate 0.1, a learning rate decay of
+0.5 after 2000 optimization steps without improvement (learning rate patience). We use a batch size
+of 200. No hyperparameter fine-tuning was done.
+
+                                                           27
+

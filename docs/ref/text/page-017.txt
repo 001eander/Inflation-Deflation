@@ -1,0 +1,34 @@
+ D ENSITY ESTIMATION ON LOW- DIMENSIONAL MANIFOLDS : AN INFLATION - DEFLATION APPROACH
+
+
+
+
+visual similarity to the target distribution (columns B vs. C), but also in the KS statistics (column
+D). Surprisingly, the best KS values for the IID and NID methods are of the same order as the FOM
+baseline (tables in D). This is striking as the IID and NID methods are trained in data space, in con-
+trast to the FOM which is trained in latent space directly (see point 4. in the standard procedure).
+In some cases, the NID even outperforms the FOM significantly (see tables in D 2-3). The optimal
+KS value for IID is only slightly worse than the one for NID showing that indeed our method can
+even be used without any explicit knowledge of the manifold (except its dimensionality for the right
+scaling factor).
+Note that the NID method always allows for a greater range of σ 2 compared to IID, except for
+the thin spiral for which both curves have almost the same course (D 7). As an extreme case, the
+geometry of the hyperboloid H2 even allows for very large values of σ 2 when using NID (D 5-6).
+Notably, almost all the KS curves are U-shaped. However, for the torus (D 3-4) and swiss roll (D
+8-9) the KS value for IID decreases approaching σ 2 = 101 before increasing again. For increasing
+σ 2 , the induced latent                                                              2
+                    R distribution π̂u is increasingly flat. Then, certain values of σ lead to the right
+scaling such that U π̂u (u)du ≈ 1 which decreases the KS value.
+
+
+
+
+    Except for the Hyperboloid and thin spiral, D 6 and D 7, respectively, does the lower bound
+based on nearest neighbor statistics nicely predicts the magnitude of noise required to approximate
+p∗ (x) well using IID. Also the upper bound (which is > 10 for the Swiss Roll in both cases, see D
+8-9, and thus not seen in those figures) behaves as predicted. It is necessary (though not sufficient,
+see D 5-6) for σ 2 to be lower than this upper bound such that IID approximates NID well and thus
+can be used to approximate p∗ (x).
+
+                                                  17
+

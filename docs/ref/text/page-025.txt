@@ -1,0 +1,59 @@
+ D ENSITY ESTIMATION ON LOW- DIMENSIONAL MANIFOLDS : AN INFLATION - DEFLATION APPROACH
+
+
+
+
+(x, εn ) → x + εn as probability measure where P(X,En ) is the joint measure of X and En . Thus, for
+A ∈ B(Xe), we have that
+
+                     PX̃ (A) = P(X,En ) {(x, εn ) ∈ RD × RD |x + εn ∈ A} .
+                                                                            
+                                                                                               (27)
+
+Now let x̃ ∈ Nx for an x ∈ X . Since X is Q−normally reachable, PX̃ −almost all x̃ are uniquely
+determined by (x, εn ) such that x̃ = x + εn . Therefore, we have for PX̃ −almost all x̃ = x + εn that
+                                                                                             
+      PX̃ ((x̃, x̃ + dx̃) ∩ Xe) = P(X,En ) {(x, εn ) ∈ RD × RD |x + εn ∈ (x̃, x̃ + dx̃) ∩ Xe}
+                                                                
+                                = P X + En ∈ (x̃, x̃ + dx̃) ∩ Xe
+                                 = P (X ∈ (x, x + dx) ∩ X ) · P (x + En ∈ (x̃, x̃ + dx̃) ∩ Nx )
+                                 = PX ((x, x + dx) ∩ X ) · PX̃|X=x ((x̃, x̃ + dx̃) ∩ Nx )          (28)
+
+where for the first equality we used equation (27) and for the third the fact that (x, εn ) is almost
+surely uniquely determined by x̃.
+    Both probability measures on the right-hand side have a density. For PX with respect to dVf ,
+see Section 2, this density is p∗ (x). Similarly, since Nx is a linear subspace of RD , qn (x̃|x) is the
+density of PX̃|X=x with respect to a volume form dVh where h is the mapping from RD−d to Nx .
+Then, the corresponding density of PX̃ with respect to the product measure V⊗ := Vf ⊗ Vh is given
+by
+
+                                          qn⊗ (x̃) = p∗ (x)qn (x̃|x)                               (29)
+
+and it holds that
+                      Z                          Z Z
+                            qn⊗ (x̃)dV⊗ (x̃) =              p∗ (x)qn (x̃|x)dVh (x̃)dVf (x)
+                       Xe
+                                                 ZX    Nx
+                                                       ∗
+                                           =          p (x)dVf (x)
+                                                  X
+                                           =1,                                                     (30)
+
+as needed for a density on Xe. This ends the proof.
+
+A.4 Proof of proposition 7
+The generating function f is an embedding for X and X = f (u) has the density p∗ (x) for x ∈ X .
+We may extend the domain of p∗ (x) to include all points x ∈ RD using the Dirac-delta function.
+We denote this density with p̄(x) at it is given by
+                                           Z
+                                 p̄(x) =       δ(x − f (u))πu (u)dz,                        (31)
+                                                 U
+
+see Au and Tam (1999). After inflating X, we have that
+                                        Z
+                              pΣ (x̃) =    N (x̃; f (u), Σ)πu (u)dz                                (32)
+                                                 U
+
+
+                                                           25
+

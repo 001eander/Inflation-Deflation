@@ -1,0 +1,63 @@
+ D ENSITY ESTIMATION ON LOW- DIMENSIONAL MANIFOLDS : AN INFLATION - DEFLATION APPROACH
+
+
+
+
+3. Deflation: Given an estimator q̂n (x̃), we use equation (10) to calculate p∗ (x). For a d−dimensional
+                                                                                                   d−D
+   manifold embedded in RD , the scaling factor when using Gaussian noise is qn (x|x) = (2πσ 2 ) 2 .
+
+4. Quantitative evaluation: To quantify the quality of the learned density beyond visual similarity,
+   we use the estimate of p∗ (x) to approximate πu (u). These densities are related through the Gram
+   determinant of the generating mapping f , det Gf , see Section 2 . For that, we calculate the KS
+   statistics between this estimate π̂ and the ground truth π. The KS statistic is defined as
+
+                                            KS = sup |F (u) − G(u)|                                              (13)
+                                                     u∈U
+
+
+   where F and G are the cumulative distribution functions associated with the probability densities
+   πu (u) and π̂u (u), respectively. By definition, KS ∈ [0, 1] and KS = 0 if and only if πu (u) is
+   equal to π̂u (u) for almost every u ∈ U. Note that, if our estimate does not yield a density on the
+   manifold (i.e. it is not normalized to 1), the KS statistics still serves as a relative performance
+   measure as the KS value will be lower bounded by a strictly positive number in this case (1
+   minus the corresponding normalization constant).
+   In 2D, comparing two random variables based on P(X1 ≤ x1 , X2 ≤ x2 ) or based on P(X1 ≤
+   x1 , X2 ≥ x2 ) (or any of the other two combinations) may lead to different results. Hence, for
+   the KS value in 2D, we need to calculate the KS statistics based on all possible orderings and
+   then take the maximum.4
+
+5. σ 2 −bounds: In proposition 7, we derived a necessary condition in form of an upper bound σProp2
+
+   for σ 2 such that NID can be well approximated by IID. In addtion, we argued that σ 2 should not
+   exceed the curvature radius, see example 3. For d = 1, this curvature radius is straight forward
+   computed using the first and second derivatives of the generating mapping. For d = 2, we use
+                         2
+   the Gauss curvature σGauss instead, see e.g. Do Carmo (2016). Therefore, as upper bound for σ 2 ,
+   we sample 104 points from the target distribution, calculate min{σProp
+                                                                        2 , σ2
+                                                                               Gauss } for each point,
+                                                     2                       2 . As a lower bound
+   and then take the average. For manifolds with σGauss = 0, we only use σProp
+     2 , we proposed to calculate the L −distance to the nearest neighbour. Therefore, we sample
+   σLB                                  2
+   104 points from the target distribution, calculate the nearest neighbour for each point, and then
+   take the average
+
+6. Benchmarking: For a known manifold consisting of a single chart f , Gemici et al. (2016)
+   used f to encode the manifold into the corresponding latent space Rd , and then learn the latent
+   density using a standard NF. However, manifolds such as spheres or tori, cannot be described
+   using a single chart. In Brehmer and Cranmer (2020), such degeneracy problems were avoided
+   numerically by simply moving points that are close to singularities away from them. As a
+   consequence, the density close to these singularities cannot be learned exactly (we illustrate
+   this in the first experiment on S1 ). In Brehmer and Cranmer (2020), this method is named Flow
+   on manifolds (FOM) and we stick to this notation in the following. In our case, as we are
+   evaluating the qualitive performance using the KS-statistics on the latent densities, we simply
+
+ 4. Note that we are using the KS statistics in a somewhat unusual way. Indeed, the standard KS statistics compares
+    an empirical distribution with an explicit distribution while we compare here the ground truth density πu with the
+    estimated density π̂u . The supremum is computed as a maximum over evenly spaced points over U.
+
+
+                                                         11
+

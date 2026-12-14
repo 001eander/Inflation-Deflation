@@ -1,0 +1,1836 @@
+                                                        Density estimation on low-dimensional manifolds: an
+                                                                     inflation-deflation approach
+
+                                        Christian Horvat                                                              CHRISTIAN . HORVAT @ UNIBE . CH
+                                        Department of Physiology
+                                        University of Bern
+                                        Bern, Switzerland
+                                        Jean-Pascal Pfister                                                         JEANPASCAL . PFISTER @ UNIBE . CH
+
+
+
+
+arXiv:2105.12152v3 [cs.LG] 1 Feb 2022
+                                        Department of Physiology
+                                        University of Bern
+                                        Bern, Switzerland
+
+
+                                                                                           Abstract
+                                              Normalizing Flows (NFs) are universal density estimators based on Neural Networks. However,
+                                              this universality is limited: the density’s support needs to be diffeomorphic to a Euclidean space. In
+                                              this paper, we propose a novel method to overcome this limitation without sacrificing universality.
+                                              The proposed method inflates the data manifold by adding noise in the normal space, trains an
+                                              NF on this inflated manifold, and, finally, deflates the learned density. Our main result provides
+                                              sufficient conditions on the manifold and the specific choice of noise under which the corresponding
+                                              estimator is exact. Our method has the same computational complexity as NFs and does not require
+                                              computing an inverse flow. We also show that, if the embedding dimension is much larger than the
+                                              manifold dimension, noise in the normal space can be well approximated by Gaussian noise. This
+                                              allows using our method for approximating arbitrary densities on unknown manifolds provided that
+                                              the manifold dimension is known.
+                                              Keywords:        Normalizing Flow, Density Estimation, low-dimensional manifolds, normal space,
+                                              noise
+
+
+                                        1. Introduction
+
+                                        Many modern problems involving high-dimensional data are formulated probabilistically. Key con-
+                                        cepts, such as Bayesian Classification, Denoising, or Anomaly Detection, rely on the data generat-
+                                        ing density p∗ (x). Therefore, a main research area and of crucial importance is learning this data
+                                        generating density p∗ (x) from samples.
+                                            For the case where the corresponding random variable X with values in RD takes values on
+                                        a manifold diffeomorphic to RD , a Normalizing Flow (NF) can be used to learn p∗ (x) exactly
+                                        (Huang et al. (2018)). However, in practice, many real-world applications such as predicting protein
+                                        structures in molecular biology (Hamelryck et al. (2006)), learning motions in robotics (Feiten
+                                        et al. (2013)), or predicting earthquake patterns in geology (Geller (1997)) are modeled on low-
+                                        dimensional manifolds, and therefore gave rise to the manifold hypothesis which states that high-
+                                        dimensional datasets, such as high-resolution images, live close to a low-dimensional manifold (see
+                                        Fefferman et al. (2016) and the references therein). As a consequence, few attempts have been made
+                                        to use NFs to learn densities on low-dimensional manifolds, overcoming their topological constraint.
+                                        To do so, these methods either need to know the manifold beforehand (Gemici et al. (2016), Rezende
+
+                                        ©2021 Christian Horvat and Jean-Pascal Pfister.
+                                        License: CC-BY 4.0, see https://creativecommons.org/licenses/by/4.0/.
+                                            H ORVAT AND P FISTER
+
+
+
+
+                          RD            x ∼ p∗ (x)          RD                      x̃ ∼ q(x̃)
+                                                     +σ 2                      x̃
+                                        x
+                                                       1
+
+                               ←− X ⊂ Rd                         ←− X̃ ⊂ RD
+
+
+                                    4   Theorem 4                    2 Fθ−1
+
+
+                          RD                                RD = U
+                                        x ∼ p̂(x)                             u ∼ pU (u)
+
+                                        x            −σ 2
+                                                       3
+                                                                              u = Fθ−1 (x̃)
+                               ←− X ⊂ Rd
+
+
+
+Figure 1: Schematic overview of our method. 1. A density p∗ (x) with support on a d-dimensional
+manifold X (top left) is inflated by adding noise σ 2 in the normal space (top right). 2. We have
+an NF Fθ−1 (x) learn this inflated density q(x̃) using a well-known reference measure pU (u). 3.
+We deflate the learned density to obtain an estimate p̂(x) for p∗ (x). 4. Our main result provides
+sufficient conditions for the manifold X and the choice of noise such that p̂(x) = p∗ (x).
+
+
+
+
+et al. (2020), Mathieu and Nickel (2020), Lou et al. (2020)), or sacrifice the directness of the estimate
+(Beitler et al. (2018), Kim et al. (2020), Cunningham et al. (2020), Brehmer and Cranmer (2020)).
+
+    Our goal in this paper is to overcome both the aforementioned limitations of using NFs for
+density estimation on Riemannian manifolds. Given data points from a d−dimensional Riemannian
+manifold denoted as X embedded in RD , d < D, we first inflate the manifold by adding a specific
+noise in the normal space direction of the manifold, then train an NF on this inflated manifold,
+and, finally, deflate the trained density by exploiting the choice of noise and the geometry of the
+manifold. See Figure 1 for a schematic overview of these points.
+
+    Our main theorem states sufficient conditions on the manifold and the type of noise we use for
+the inflation step such that the deflation becomes exact. To guarantee the exactness, we do need
+to know the manifold as in e.g. Rezende et al. (2020) because we need to be able to sample in
+the manifold’s normal space. However, as we will show, for the special case where D  d, the
+usual Gaussian noise approximates a Gaussian restricted to the normal space. This allows using our
+method for approximating arbitrary densities on Riemannian manifolds provided that the manifold
+dimension is known. In addition, our method is based on a single NF without the necessity to
+invert it. Hence, we don’t add any additional complexity to the training procedure of NFs such that
+autoregressive flows (which are typically D-times slower to invert) can be used. To the best of our
+knowledge, this is the first theoretical study that provides sufficient conditions for the learnability
+of a density with support on a low-dimensional manifold using NFs.
+
+    Notations: We denote the Lebesgue measure in Rn as λn . Random variables will be denoted
+with a capital letter, e.g. X, and their corresponding state spaces with the calligraphic version, X .
+Small letters correspond to vectors with dimensionality given by context. The letters d, D, n, and
+N are always natural numbers.
+
+                                                      2
+ D ENSITY ESTIMATION ON LOW- DIMENSIONAL MANIFOLDS : AN INFLATION - DEFLATION APPROACH
+
+
+
+
+2. Background and problem statement
+Let X be a random variable that takes values on a d−dimensional manifold X embedded in RD ,
+i.e X ⊂ RD , and let X be generated by an unobserved random variable U ∈ U ⊂ Rd with density
+πu (u), where d < D. That is, from a generative perspective, a sample x from the random variable
+X is obtained in the following way:
+
+1. sampling from the prior: u ∼ πu (u),
+
+2. mapping to the manifold: x = f (u).
+
+If f : U → X is an embedding 1 (as it is the case in Gemici et al. (2016)) the density p∗ (x) of X is
+given by the change of variable formula
+                                                               1
+                                    p∗ (x) = |det Gf (x)|− 2 πu (f −1 (x)),                                       (1)
+
+where we denote the Gram matrix of f evaluated at f −1 (x) as
+
+                                     Gf (x) := Jf (f −1 (x))T Jf (f −1 (x))                                       (2)
+
+with JfT denoting the transpose of the Jacobian of f . Hence, given an explicit chart f and sam-
+ples from p∗ (x), we can learn the unknown density πu (u) using a standard NF in Rd . However,
+in general, the generating function f is either unknown or not an embedding creating numerical
+instabilities for training inputs close to singularity points.
+    In Brehmer and Cranmer (2020), f and the unknown density πu are learned simultaneously.
+Their main idea is to define f as a level set of a usual flow in RD and train it together with the flow
+                                                                                         1
+in Rd used to learn πu . To evaluate the density, one needs to calculate |det Gf (x)|− 2 which com-
+putational complexity is O(d2 D) + O(d3 ). Thus this approach may be slow for high-dimensional
+data (which we will confirm in Section 5.4). Besides, to guarantee that f learns the manifold they
+proposed several ad hoc training strategies. We tie in with the idea to use an NF for learning p∗ (x)
+with unknown f and study the following problem.
+
+Problem 1 Let X be a d−dimensional manifold embedded in RD . Let X be a random variable
+with values in X . Given N samples from p∗ (x) as described above, find an estimator p̂ of p∗ such
+that in the limit of infinitely many samples we have that p̂(x) = p∗ (x), PX -almost surely.
+
+The universality of standard NFs: Formally, a standard NF is a diffeomorphism Fθ : Z ⊆ RD →
+                                                                          1
+X ⊆ RD and induces a density on X through pθ (x) = |det GFθ (x))|− 2 pZ (Fθ−1 (x)) where pZ
+is a known density. The parameters θ are updated such that the KL-divergence between p∗ (x) and
+pθ (x),
+                      DKL (p∗ (x)||pθ (x)) = −Ex∼p∗ (x) [log pθ (x)] + const.                (3)
+is minimized. For certain flow architectures, Fθ is expressive enough such that in the limit of
+infinitely hidden layers n, every p∗ (x) with support on RD can be learned exactly, see Huang et al.
+(2018, 2020) for a rigorous mathematical description. However, this universality depends on the
+architecture and is not true for all flow types, see Zhang et al. (2020).
+ 1. Thus, a regular continuously differentiable mapping (called immersion) which is, restricted to its image, a homeo-
+    morphism.
+
+
+                                                          3
+                                        H ORVAT AND P FISTER
+
+
+
+
+Remark 2
+
+(i) Note that p∗ (x) is uniquely determined by the pair (π, f ). For another embedding f 0 = f ◦ φ
+    with φ being a diffeomorphism , the pair (π 0 , f 0 ) with π 0 = π ◦ φ−1 induces the same density
+    p∗ (x). Hence, p∗ (x) does not depend on the specific embedding.
+
+(ii) The density p∗ (x) is with respect to the volume form dV (x) = |det Gf (x)|du, i.e. one can
+                                                                      p
+
+     calculate  probabilities
+                           R such    as PX (A) for measurable A ⊂ X as follows: P(X ∈ A) =
+                                ∗ (x)dV (x). Viewing p∗ (x)dV as a differential d−form, we may say
+     R
+              π
+      f −1 (A) u (u)du =    A p
+     that the volume form dV is induced by the Euclidean metric in RD .
+
+3. Methods
+To solve Problem 1, we want to exploit the universality of NFs. We want to inflate X such that the
+inflated manifold X̃ becomes diffeomorphic to a set U on which a simple density exists. By doing
+so, this allows us to learn the inflated density q(x̃), x̃ ∈ RD , exactly using a single NF, see Section
+2. Then, given such an estimator for the modified density, we approximate p∗ (x) and give sufficient
+conditions when this approximation is exact.
+
+3.1 The Inflation step
+Given a sample x of X, if we add some noise E ∈ RD to it, the resulting new random variable
+X̃ = X + E has the following density
+                                               Z
+                                     q(x̃) =       q(x̃|x)dPX (x),                                  (4)
+                                               X
+
+whee q(x̃|x) is the noise density. Denote the tangent space in x as Tx and the normal space as Nx .
+By definition, Nx is the orthogonal complement of Tx . Therefore, we can decompose the noise E
+into its tangent and normal component, E = Et + En . In the following, we consider noise in the
+normal space only, i.e. Et = 0, and denote the density of the resulting random variable as qn (x̃).
+The corresponding noise density qn (x̃|x) has mean x and domain Nx . We denote  S the support of
+qn (·|x) by Nqn (·|x) . The random variable X̃ = X + En is now defined on X = x∈X Nqn (·|x) . We
+                                                                            e
+want Xe to be diffeomorphic to a set U on which a known density can be defined.
+     From a generative perspective, a sample x̃ from the random variable Xe is obtained in the fol-
+lowing way:
+
+1. sampling from the prior: u ∼ πu (u) and v ∼ πv (v)
+
+2. mapping to the inflated manifold: x̃n = x + Au v,
+
+where πv is the noise generating latent density in RD−d , and Au ∈ RD × RD−d is the matrix with
+columns consisting of normal vectors spanning the normal space in x = f (u). Without loss of
+generality, we can choose an orthonormal basis for Nx such that det ATu Au = 1.
+
+Example 1
+
+                                                    4
+ D ENSITY ESTIMATION ON LOW- DIMENSIONAL MANIFOLDS : AN INFLATION - DEFLATION APPROACH
+
+
+
+
+(a) Let X = S 1 = {x ∈ R2 | ||x||2 = 1} be the unit circle where || · ||2 denotes the L2 −norm. For
+    each x ∈ S 1 there exists u ∈ [0, 2π) such that x = er (x) = (cos(u), sin(u))T . To sample a
+    point x̃ in Nx , which is spanned by er (x), we sample a scalar value v and set x̃ = x + ver (x).
+    With V ∼ Uniform[−1, 1), we have that
+                             [
+                      Xe =         {x + ver (x)|v ∈ [−1, 1)} = {x ∈ R2 | ||x||2 < 2}                   (5)
+                             x∈X
+
+   which is the open disk with radius 2. The open disk is diffeomorphic to (0, 1) × (0, 1). Thus,
+   qn (x̃) can be learned by a single NF denoted as F −1 and pZ (u) = Uniform ((0, 1) × (0, 1)) as
+   reference.
+
+(b) As in (a), we consider the unit circle. Now we set V to be a shifted χ2 − distribution with support
+    [−1, ∞). Then,
+                                      [
+                               Xe =       {x + ver (x)|v ∈ [−1, ∞)} = R2 .                          (6)
+                                       x∈X
+
+   Thus, qn (x̃) can be learned by a single NF denoted as F −1 and pZ (z) = N (z; 0, ID ) as refer-
+   ence.
+
+Both cases can be analogously extended to higher dimensions.
+
+3.2 The Deflation step
+Equation (4) defines the density of the random variable X̃ = X + E. However, if the noise E is
+added in the normal space such that for each realization x̃ there exist only one x, we show that
+
+                                          qn (x) = qn (x|x)p∗ (x).                                     (7)
+
+If the estimator q̂n (x̃) is exact, i.e. q̂n (x̃) = qn (x̃) for PX̃ −almost all x̃ ∈ Xe, we have for x̃ = x
+that p∗ (x) = q̂n (x)/qn (x|x) and therefore p∗ (x) can be computed from an NF and a known scaling
+factor.
+     For equation (7) to be true, we need to guarantee that almost every x̃ corresponds to only one
+x ∈ X . This is certainly the case whenever all the normal spaces have no intersections at all (think
+of a simple line in R2 ). We can relax this assumption by allowing null-set intersections. Moreover,
+only those subsets of the normal spaces are of interest which are generated by the specific choice of
+noise qn (x̃|x). Thus, only the support of qn (x̃|x), denoted by Nqn (·|x) , matters. The key concept for
+our main result is expressed in the following definition:
+
+Definition 3 Let X be a d−dimensional manifold and Nx the normal space in x ∈ X . Let qn (·|x)
+be a density defined on Nx and denote by Nqn (·|x) ⊆ Nx . Denote the collection of all such densities
+as Q := {qn (·|x)}x∈X . For x̃ ∈ Xe, we define the set of all possible generators of x̃ as A(x̃) =
+{x0 ∈ X |Nqn (·|x0 ) 3 x̃}. We say X is Q−normally reachable if for all x ∈ X , it holds that
+PX̃|X=x (x̃ ∈ Nx |#A(x̃) > 1) = 0 where #A(x̃) is the cardinality of the set A(x̃). In other
+words, every x̃ ∈ Nx is PX̃|X=x -almost surely determined by x.
+
+    To familiarize with this concept, consider Figure 2 and the following example:
+
+                                                     5
+                                               H ORVAT AND P FISTER
+
+
+
+
+Example 2 For the circle in example 1, we chose En to be uniformly distributed on the half-open
+interval [−1, 1). The point (0, 0)T is contained in Nqn (·|x) for all x ∈ X and thus
+Nqn (·|x0 ) ∩ Nqn (·|x) = {(0, 0)T } for all x 6= x0 , see Figure 2 (middle). Hence, for any given x̃ ∈ Nx
+we have that A(x̃) = X if x̃ = (0, 0)T and A(x̃) = x otherwise. Therefore, #A(x̃) = ∞ if
+x̃ = (0, 0)T and h #A(x̃) = 1 else. i
+Thus, PX̃|X=x x̃ ∈ X̃ |#A(x̃) > 1 = PX̃|X=x x̃ = (0, 0)T = 0 for all x ∈ X . What follows is
+                                                                    
+
+that X is Q−normally reachable.
+    If we were to choose En to be uniformly distributed onh [−1.5, 1), see Figure  i 2 (right), the normal
+spaces would overlap and we would have that PX̃|X=x x̃ ∈ X̃ |#A(x̃) > 1 > 0. In this case, X
+would not be Q−normally reachable.
+
+                   n   Uniform[ 0.5, 1)                n   Uniform[ 1, 1)                            n   Uniform[ 1.5, 1)
+           2                                   2                                           2
+
+
+           1                                   1                                           1
+
+
+           0                                   0                                           0
+
+
+           1                                   1                                           1
+
+
+           2                                   2                                           2
+
+               2       1    0    1        2        2       1       0          1       2          2       1    0    1        2
+
+
+
+Figure 2: Q-normal reachability for different noise distributions qn (x̃|x) used to inflate X = S 1
+(black line). Left: X is Q-normally reachable since every point in the inflated space Xe (red shaded
+area) has a unique generator. Middle: X is Q-normally reachable since PX̃ −almost every point
+in Xe has a unique generator. Right: X is not Q-normally reachable since every point in the dark
+shaded area has two generators. Note that the pink area denotes the inflated manifold and not the
+density.
+
+    From a generative perspective, Q−normal reachability ensures that the mapping
+
+                                              f˜ : U × V 7→Xe
+                                                   (u, v) 7→f (u) + Au v                                                        (8)
+
+is bijective (up to a set of measure 0). As f is an embedding by assumption, f˜ is even a diffeomor-
+phism if ||v||2 is sufficiently small, as we will show in theorem 4. This, together with the assumption
+that the prior is factorized, i.e. π(u, v) = πu (u)πv (v), implies that the density qn (x̃) is given by
+                                                                       − 21
+                                     qn (x̃) = det Gf˜(x̃)                        πu (u)πv (v)                                  (9)
+
+where (u, v) = f˜−1 (x̃). When setting v = 0, we have that x̃ = x and indeed equation (7) holds
+as we will show that det Gf˜(x) = |det Gf (x)| and πv (0) = qn (x|x). Note that our flow of
+arguments does not require the manifold X to be generated by a single chart f . Hence, as long as
+the manifold is Q−normal reachable, equation (9) holds locally for any chart f .
+
+                                                               6
+ D ENSITY ESTIMATION ON LOW- DIMENSIONAL MANIFOLDS : AN INFLATION - DEFLATION APPROACH
+
+
+
+
+Theorem 4 Let X be a d−dimensional, C 2 manifold. For each x ∈ X , let qn (·|x) denote a con-
+tinuous distribution with support Nq(·|x) in the normal space of x, i.e. Nq(·|x) ⊆ Nx , such that
+x ∈ Nq(·|x) . Further, assume that the prior of the inflated random variable X̃ = X + En is factor-
+ized. If X is Q−normally reachable where Q := {qn (·|x)}x∈X , then for all x ∈ X it holds that
+qn (x) = p∗ (x)qn (x|x), thus
+                                                     qn (x)
+                                         p∗ (x) =            .                                 (10)
+                                                    qn (x|x)
+
+    The proof can be found in Appendix A.1. As a consequence of theorem 4 , if the density qn (x̃)
+can be learned exactly using a single NF (which is e.g. the case whenever the inflated space X̃ is
+diffeomorphic to RD and the NF is sufficiently expressive), the true density p∗ (x) can be retrieved
+exactly.
+
+Proposition 5 With the assumptions from theorem 4 , if the inflation is such that Xe is diffeomor-
+phic to RD , then qn (x̃) can be learned exactly using a single NF denoted as F , i.e. qn (x̃) =
+                      1
+(det GF (F −1 (x̃)))− 2 N (F −1 (x̃); 0, 1). Then, using equation (10) the true density p∗ (x) can be
+calculated exactly.
+
+Remark 6 It is important to note that the density qn is with respect to the Euclidean metric because
+this ensures that we can learn it using an NF. If we consider the density with respect to the product
+metric on Xe denoted as qn⊗ , we can’t use a standard NF to learn it. However, we prove in the
+Appendix A.3 that with the assumptions ofStheorem 4 , we have that qn⊗ (x̃) = p∗ (x)qn (x̃|x) which
+is based on the fact that Xe isomorphic to x∈X {x} × Nqn (·|x) up to set of measure 0.
+
+3.3 Gaussian noise as normal noise and the choice of σ 2
+Our proposed method depends on three critical points. First, we need to be able to sample in the
+normal space of X . Second, we need to determine the magnitude and type of noise. Third, we need
+to make sure that the conditions of theorem 4 are fulfilled. We address (partially) those three points.
+
+1. We show that for an increasing embedding dimension D, a full Gaussian noise is an increas-
+ingly good approximation for a Gaussian noise restricted to the normal space if we keep d fixed.
+For that, consider E = Et + En , E ∼ N (0, σ 2 ID ). Then, the  expected2absolute
+                                                                                  squared
+                                                                                          error2when
+                                                                                       2
+                                                                          
+approximating normal noise with full Gaussian noise is E ||E − En ||2 = E ||Et ||2 = dσ . The
+expected relative squared error is therefore
+
+                       ||E − En ||22        ||Et ||22
+                                                          2 
+                                                                σ            d
+                   E             2     =E           2   = dE         2 =                          (11)
+                          ||En ||2          ||En ||2          ||En ||2   D−d−2
+                                            2
+because Et and En are independent and ||Eσ ||2 follows a inverse χ2 −distribution with D − d degrees
+                                          n 2
+of freedom and therefore its expectation is 1/(D − d − 2). Thus, for increasing D while keeping
+d fixed, Gaussian noise will be increasingly a better approximation for a Gaussian in the normal
+space. We denote the inflated density with Gaussian noise by qσ (x̃) in the following.
+
+2. The inflation must not garble the manifold too much. For instance, adding Gaussian noise
+with magnitude σ ≥ r to S 1 will blur the circle. Since the curvature of the circle is 1/r, intuitively,
+
+                                                   7
+                                                H ORVAT AND P FISTER
+
+
+
+
+we want σ to scale with the second derivative of the generating function f . Additionally, we do not
+want to lose the information of p∗ (x) by inflating the manifold. If the generating distribution π(z)
+makes a sharp transition at z0 , π(z0 − ∆zo )  π(z0 + ∆zo ) for |∆zo |  1, adding to much noise
+in x0 = f (z0 ) will smooth out that transition. Hence, we want σ to inversely scale with π 00 (z). We
+formalize these intuitions in proposition 7 and prove it in Appendix A.4. In accordance with theo-
+rem 4, we say that pσ (x̃) approximates well p∗ (x) if limσ→0 pσ (x)/qn (x|x) = p∗ (x) for all x ∈ X
+where qn (x|x) is the normalization constant of a (D − d)−dimensional Gaussian distribution.
+
+Proposition 7 Let X ∈ RD be generated by U ∼ πu (u) through an embedding f : Rd → RD ,
+i.e. f (U ) = X. Let πu ∈ C 2 (Rd ). For qσ (x̃) to approximate well p∗ (x), in the sense that
+limσ→0 qσ (x)/qn (x|x) = p∗ (x) for x ∈ X , a necessary condition is that:
+
+                                                             2πu (u0 )
+                                    σ2                                                                       (12)
+                                             ||πu00 (u0 )   (JfT (u0 )Jf (u0 ))−1 ||+
+                     Pd
+where ||A||+ =          i,j=1 Aij    for A ∈ Rd×d , and          denotes the elementwise product, and (π 00 (u0 ))ij =
+∂ 2 πu (u)                                             −1 (x).
+∂ui ∂uj |u=u0 is the Hessian of πu evaluated at u0 = f
+
+Intuitively, a second necessary condition is that the noise magnitude should be much smaller than
+the radius of the curvature of the manifold which directly depends on the second-order derivatives
+of f . This can be illustrated in the following example:
+
+Example 3 For the circle in R2 generated by f (u) = (cos(u),
+                                                              sin(u))T and a von
+                                                                                 Mises distri-
+                                              2                  2r2          2
+bution πu (u) ∝ exp(κ cos(u)), we get that σ  min κ(κ sin2 (u)−cos(u)) , r where the first
+condition comes from proposition 7 and the second one comes from the curvature argument.
+
+Even though this bound may not be useful as such in practice when f and πu are unknown, it can
+still be used if f and πu are estimated locally with nearest neighbor statistics.
+     From a numerical perspective, inflating a manifold using Gaussian noise circumvents degener-
+acy problems when training a vanilla NF for low-dimensional manifolds. In particular, the flows Ja-
+cobian determinant becomes numerically unstable, see equation (3). This determinant is essentially
+a volume-changing factor for balls. From a sampling perspective, these volumes can be estimated
+with the number of samples falling into the ball divided by the total number of points.2 Therefore,
+we suggest to lower bound σ with the average nearest neighbor obtained from the training set to
+make sure that these volumes are not empty and thus avoid numerical instabilities.
+
+3. Intuitively, if the curvature of the manifold is not too high and if the manifold is not too entangled,
+Q−normal reachability is satisfied for a sufficiently small magnitude of noise. In the manifold
+learning literature, the entanglement can be measured by the reach number. Informally, the reach
+number provides a necessary condition on the manifold such that it is learnable through samples,
+see Chapter 2.3 in Berenfeld and Hoffmann (2019).
+    Formally, the reach number is the maximum distance τX such that for all x̃ in a τX −neighborhood
+of X , the projection onto X is unique. In Appendix A.5 we prove theorem 8 which states that any
+closed manifold X with τX > 0 is Q−normally reachable.
+ 2. However, if D is large, this is very inefficient due to the curse of dimensionality.
+
+
+                                                             8
+ D ENSITY ESTIMATION ON LOW- DIMENSIONAL MANIFOLDS : AN INFLATION - DEFLATION APPROACH
+
+
+
+
+Theorem 8 Let X ⊂ RD be a closed d-dimensional manifold. If X has a positive reach num-
+ber τX , then X is Q−normally reachable where Q := {qn (·|x)}x∈X is the collection of uni-
+form distributions on a ball with radius τX , i.e. qn (x̃|x) = Uniform(B(x, τX ) ∩ Nx ) where
+B(x, τX ) = {y ∈ RD , s.t. ||x − y||2 < τX } denotes the D−dimensional ball with radius τX
+and center x.
+To appreciate theorem 8, we refer to the Tubular Neighborhood theorem, which states that every
+smooth and compact manifold has positive reach (see e.g. Lee (2019) for a proof).
+
+4. Related work
+Here, we give an overview of methods based on NFs for density estimation on low-dimensional
+manifolds. One direction of research concentrates on densities defined on a given manifold, such
+as spheres, tori or hyperboloids (Rezende and Mohamed, 2015,Rezende et al., 2020, Mathieu and
+Nickel, 2020, Lou et al., 2020). Orthogonal to that direction, Brehmer and Cranmer, 2020, Beitler
+et al., 2018, Kim et al., 2020, Cunningham et al., 2020 do not rely on an explicit chart while focusing
+on improving the generative ability. From the latter works, only Brehmer and Cranmer (2020) learn,
+in theory, the density on the manifold p∗ (x) exactly.
+     Cunningham et al., 2020 assume that data live on a noisy, i.e. inflated manifold and propose to
+learn a stochastic inverse q(z|x̃) of the generator q(x̃|z). To train the parameters of q(x̃|z), they rely
+on variational inference making this approach a special case of a Variational Auto Encoder. Their
+injective noisy flow improves the sampling quality compared to a baseline NF and, in addition,
+learns a latent representation. However, by construction, they only learn the inflated distribution
+q(x̃).
+     Kim et al., 2020 follow our methodology closely by inflating the manifold so that a usual NF
+can be used to learn the inflated density. For each sample x, they first draw a value c uniformly
+on [0, 0.1], and then add a sample ν from N (0, c2 ID ) to x, i.e. x̃ = x + ν. They learn the
+conditional distribution of the inflated manifold, q(x̃|c), allowing for sampling on the manifold by
+setting c = 0. Their method does not require any knowledge of the manifold (neither the chart,
+nor the dimensionality), and improve 3D point cloud generation. However, they don’t provide a
+deflation of the inflated distribution, and thus don’t learn p∗ (x) exactly.
+     Beitler et al., 2018 propose to use different reference measures for the flow to encode the relevant
+manifold and irrelevant off-manifold directions. They propose to model the first d latent variables,
+say u, of the flow as standard Gaussian and the remaining D − d variables, say v, as a diagonal
+Gaussian with small variance. The hope is that maximum likelihood training is sufficient to encode
+the manifold in the first d components, so that a sampling procedure where the remaining D − d
+components are set to 0, i.e. v = 0, would produce samples on the manifold. The gist is very
+similar to our idea expressed in equation (7). However, in general, this does not lead to the right
+density on the manifold, as explained in a footnote on page 4 in Brehmer and Cranmer, 2020,
+which justifies the name Pseudo-invertible encoder (PIE). Nevertheless, as noted by Brehmer and
+Cranmer, 2020, it is surprising that ”somehow in practice learning dynamics and the inductive bias
+of the model seem to couple in a way that favor an alignment of the level set v = 0 with the data
+manifold. Understanding these dynamics better would be an interesting research goal.” Our work
+gives a theoretical explanation of why the PIE-model favors that alignment: When adding noise
+with small magnitude to the dataset (e.g. dequantization for images), the resulting density can be
+well approximated by a product of p∗ (x) and the noise distribution q(x̃|x), such that treating the
+
+                                                    9
+                                             H ORVAT AND P FISTER
+
+
+
+
+latent variables u and v differently, and thus having a product of two different measures as reference
+measure, biases the flow to learn this product form. A further interesting future direction would be
+to make this bias more explicit by constructing a flow for which the Jacobian determinant is in such
+a product form as well.
+     In Brehmer and Cranmer, 2020, the generating chart f : Rd → RD is learned simultaneously
+with p∗ (x). They first transform x using a usual flow on RD , and then project to the first d com-
+ponents which is their proposal for f −1 . They then use another flow to learn the latent density πu .
+To avoid calculating the Gram determinant of f , which is computationally expensive especially for
+D  d, they propose to train the parameters of f using the mean squared error while updating the
+parameters of πu using maximum likelihood. They call the former manifold learning phase and the
+latter density learning phase. Different learning schemes (alternating and sequential) are proposed
+to ensure that f encodes the manifold and π captures the density. For the alternating scheme, they
+alternate for every epoch between a manifold training phase (updating the parameters of f ), and the
+density training phase (updating the parameters for learning πu ). The experiments conducted by
+Brehmer and Cranmer, 2020 seem to verify that, indeed, p∗ (x) is learned exactly. Nevertheless, the
+ad-hoc training procedures without a unified maximum likelihood objective requires some further
+experimental verification.3
+     State-of-the-art methods for image generation based on NF dequantizes the training data as a
+preprocessing step, see e.g. Kingma and Dhariwal, 2018. This dequantization is essentially an
+inflation of the data-manifold and is typically based on uniform noise. For images, it is generally
+assumed that D  d, and thus a dequantization based on Gaussian noise allows us to interpret the
+dequantization as a thickening of the data-manifold in the normal direction.
+
+5. Results
+We have three goals in this section: first, we numerically confirm the scaling factor in equation
+(10) for different manifolds. Second, we verify that Gaussian noise can be used to approximate a
+Gaussian noise restricted to the normal space. Third, we numerically test the bounds for σ 2 derived
+in Section 3.3. For training details, we refer to Appendix B.2. The code for our experiments can be
+found on https://github.com/chrvt/Inflation-Deflation.
+    The standard procedure for our experiments and for evaluating the learned density is the fol-
+lowing:
+
+0. Data generation: We sample latent variables u ∼ πu (u) for a given πu (u), and generate points
+   x on the manifold using a mapping f , i.e. x = f (u).
+
+1. Inflation: We add noise ε to x, x̃ = x + ε, either in the normal space Nx or in the full ambient
+   space. As an acronym for our inflation-deflation method we use ID. In particular, when the
+   inflation is performed in the normal space, we call the method Normal Inflation Deflation (NID)
+   and when the inflation is isotropic, we call it Isotropic Inflation Deflation (IID).
+
+2. Training: We learn the inflated distribution, i.e. qσ (x̃) in case of isotropic noise or qn (x̃) in case
+   of normal noise, using a Block Neural Autoregressive Flow (BNAF) introduced in De Cao et al.
+   (2020).
+
+ 3. We further motivate this requirement in Appendix B.4.
+
+
+                                                        10
+ D ENSITY ESTIMATION ON LOW- DIMENSIONAL MANIFOLDS : AN INFLATION - DEFLATION APPROACH
+
+
+
+
+3. Deflation: Given an estimator q̂n (x̃), we use equation (10) to calculate p∗ (x). For a d−dimensional
+                                                                                                   d−D
+   manifold embedded in RD , the scaling factor when using Gaussian noise is qn (x|x) = (2πσ 2 ) 2 .
+
+4. Quantitative evaluation: To quantify the quality of the learned density beyond visual similarity,
+   we use the estimate of p∗ (x) to approximate πu (u). These densities are related through the Gram
+   determinant of the generating mapping f , det Gf , see Section 2 . For that, we calculate the KS
+   statistics between this estimate π̂ and the ground truth π. The KS statistic is defined as
+
+                                            KS = sup |F (u) − G(u)|                                              (13)
+                                                     u∈U
+
+
+   where F and G are the cumulative distribution functions associated with the probability densities
+   πu (u) and π̂u (u), respectively. By definition, KS ∈ [0, 1] and KS = 0 if and only if πu (u) is
+   equal to π̂u (u) for almost every u ∈ U. Note that, if our estimate does not yield a density on the
+   manifold (i.e. it is not normalized to 1), the KS statistics still serves as a relative performance
+   measure as the KS value will be lower bounded by a strictly positive number in this case (1
+   minus the corresponding normalization constant).
+   In 2D, comparing two random variables based on P(X1 ≤ x1 , X2 ≤ x2 ) or based on P(X1 ≤
+   x1 , X2 ≥ x2 ) (or any of the other two combinations) may lead to different results. Hence, for
+   the KS value in 2D, we need to calculate the KS statistics based on all possible orderings and
+   then take the maximum.4
+
+5. σ 2 −bounds: In proposition 7, we derived a necessary condition in form of an upper bound σProp2
+
+   for σ 2 such that NID can be well approximated by IID. In addtion, we argued that σ 2 should not
+   exceed the curvature radius, see example 3. For d = 1, this curvature radius is straight forward
+   computed using the first and second derivatives of the generating mapping. For d = 2, we use
+                         2
+   the Gauss curvature σGauss instead, see e.g. Do Carmo (2016). Therefore, as upper bound for σ 2 ,
+   we sample 104 points from the target distribution, calculate min{σProp
+                                                                        2 , σ2
+                                                                               Gauss } for each point,
+                                                     2                       2 . As a lower bound
+   and then take the average. For manifolds with σGauss = 0, we only use σProp
+     2 , we proposed to calculate the L −distance to the nearest neighbour. Therefore, we sample
+   σLB                                  2
+   104 points from the target distribution, calculate the nearest neighbour for each point, and then
+   take the average
+
+6. Benchmarking: For a known manifold consisting of a single chart f , Gemici et al. (2016)
+   used f to encode the manifold into the corresponding latent space Rd , and then learn the latent
+   density using a standard NF. However, manifolds such as spheres or tori, cannot be described
+   using a single chart. In Brehmer and Cranmer (2020), such degeneracy problems were avoided
+   numerically by simply moving points that are close to singularities away from them. As a
+   consequence, the density close to these singularities cannot be learned exactly (we illustrate
+   this in the first experiment on S1 ). In Brehmer and Cranmer (2020), this method is named Flow
+   on manifolds (FOM) and we stick to this notation in the following. In our case, as we are
+   evaluating the qualitive performance using the KS-statistics on the latent densities, we simply
+
+ 4. Note that we are using the KS statistics in a somewhat unusual way. Indeed, the standard KS statistics compares
+    an empirical distribution with an explicit distribution while we compare here the ground truth density πu with the
+    estimated density π̂u . The supremum is computed as a maximum over evenly spaced points over U.
+
+
+                                                         11
+                                               H ORVAT AND P FISTER
+
+
+
+
+   train a standard NF directly on the latent space for the remaining experiments (thus avoiding
+   potential degeneracy problems altogether). 5
+
+Remark 9 For our qualitative evaluation using the KS-statistics, we rely on being able to relate the
+density in the data-space p∗ (x) with the latent distribution πu (u) via the Gram determinant of the
+manifold generating mapping f . If f consists of singularities, the KS-statistics is still well-defined if
+these singularities have 0 measure (as it is the case for e.g. spheres or tori). However, note that our
+method does not rely on a specific embedding and thus avoids degeneracy problems during training.
+The IID model does not even need any explicit knowledge of the manifold except its dimensionality
+for the right scaling factor. We validate the generality of our method by learning a manifold which
+cannot be described by a single chart covering all the points up to a set of measure 0. For that, we
+glue a half sphere with the positive part of a hyperboloid (compactly denoted as (HS)2 ), see table
+2.
+
+5.1 Proof of concept: S1
+We start with a circle of radius 3, a 1−dimensional manifold embedded in R2 , see table 1 .
+
+                                feature         U               f (u)      det Gf (x)
+                                                                   
+                                                             cos(u)
+                                closed      [− π2 , π2 ]   3                     3
+                                                             sin(u)
+
+
+                                          Table 1: Characteristics of S1 .
+
+    We let πu (u) ∝ exp(8 cos(u)) be a von Mises distribution.
+
+Inflation and Deflation: We inflate X using 3 types of noise: Gaussian in the normal space
+(NID), Gaussian in the full ambient space (IID), and χ2 -noise in the normal space as described in
+example 1(b) with scale parameter 3. Technically, Gaussian noise violates the Q−normal reacha-
+bility assumption. However, if σ 2 is small and the scale parameter for the von Mises distribution
+is large enough, this is practically fulfilled. Given an estimator for qn (x̃), we√use equation (10)
+to calculate p∗ (x). For the IID √
+                                 and NID methods,
+                                             √        we have that qn (x|x) = 1/ 2πσ 2 and for the
+          2
+normal χ −noise is qn (x|x) = 3e     −3/2          3
+                                           /( 8Γ( 2 )).
+
+5.1.1 F ULL G AUSSIAN VS . N ORMAL SPACE NOISE
+In Figure 3, we show the results for σ 2 = 0.01 and σ 2 = 1. In the respective plot, the first row
+shows training samples from the inflated distributions qσ (x̃) (left), and qn (x̃) (middle), respectively.
+We color code a sample x̃ = x + ε according to p∗ (x) to illustrate the impact of noise on the inflated
+density. Note that the FOM model (top right) does not need any inflation and therefore is trained on
+samples from p∗ (x) only. In the respective plot, the second row shows the learned density for the
+different models and compares it to the ground truth von Mises distribution πu (u) depicted in black.
+As we can see, for σ 2 = 0.01 all models perform very well, although the FOM model slightly fails
+ 5. For the case where the latent density is 1, we use a Gaussian-Kernel density estimator to estimate the latent density.
+    Othewise, we use BNAF.
+
+
+                                                            12
+ D ENSITY ESTIMATION ON LOW- DIMENSIONAL MANIFOLDS : AN INFLATION - DEFLATION APPROACH
+
+
+
+
+to capture p(u) for u close to 0 which corresponds to the chosen singularity point (see point 5. in
+the standard procedure description). For σ 2 = 1, we see a significant drop in the performance of
+the Gaussian model. Although the manifold is significantly disturbed, the normal noise model still
+learns the density almost perfectly 6 , so does the normal χ2 −noise model, as predicted by theorem
+4.
+
+
+
+
+ 6. Note that our method still depends on how well an NF can learn the inflated distribution.
+
+
+                                                          13
+                                                             H ORVAT AND P FISTER
+
+
+
+
+                                               2 = 0.01
+                     Isotropic Inflation                         Normal Inflation                                    FOM
+            3                                           3                                         3
+            2                                           2                                         2
+            1                                           1                                         1
+            0                                           0                                         0
+            1                                           1                                         1
+            2                                           2                                         2
+            3                                           3                                         3
+                 0        1   2     3              4         0       1    2   3              4         0         1    2    3               4
+                                            true                                      true                                          true
+           1.0                              IID        1.0                            NID        1.0                                FOM
+           0.8                                         0.8                                       0.8
+     (z)   0.6                                         0.6                                       0.6
+           0.4                                         0.4                                       0.4
+           0.2                                         0.2                                       0.2
+           0.0                                         0.0                                       0.0
+                      1       0         1                        1        0       1                          1        0        1
+                              z                                           z                                           z
+
+                                                   2 = 1.0
+                     Isotropic Inflation                         Normal Inflation                          Normal 2 Inflation
+            3                                           3                                         3
+            2                                           2                                         2
+            1                                           1                                         1
+            0                                           0                                         0
+            1                                           1                                         1
+            2                                           2                                         2
+            3                                           3                                         3
+                 0        1   2     3              4         0       1    2   3              4         0         1    2    3               4
+                                            true                                      true                                     true
+           1.0                              IID        1.0                            NID        1.0                            2     ID
+           0.8                                         0.8                                       0.8
+     (z)   0.6                                         0.6                                       0.6
+           0.4                                         0.4                                       0.4
+           0.2                                         0.2                                       0.2
+           0.0                                         0.0                                       0.0
+                      1       0         1                        1        0       1                          1        0        1
+                              z                                           z                                           z
+
+Figure 3: Learned densities for σ 2 = 0.01 (above) and σ 2 = 1 (below), respectively. First row:
+Samples used for training the respective model: IID (left), NID (middle), FOM/ χ2 (right). The
+black line depicts the manifold X (a circle with radius 3) and the colors code the value of p∗ (x).
+Second row: Colored line: Learned density π̂u (u) according to equation (10) multiplied by 3.
+Blackline: ground truth von Mises distribution.
+
+
+
+                                                                         14
+ D ENSITY ESTIMATION ON LOW- DIMENSIONAL MANIFOLDS : AN INFLATION - DEFLATION APPROACH
+
+
+
+
+5.1.2 N OISE DEPENDENCE AND HIGHER EMBEDDING DIMENSIONS
+
+To measure the dependence of our method on the magnitude of noise, we iterate this experiment
+for various values of σ 2 and estimate the Kolmogorov-Smirnov (KS) statistics. In Figure 4, we
+display the KS values depending on different levels of noise, for the NID (blue) and IID (orange)
+methods compared with the ground truth von Mises distribution. Also, we embed the circle into
+higher dimensions D = 5, 10, 15, 20 and repeat this experiment. The result for D = 2 and D = 20
+are shown in the first row (left and right).7 We add the performance of the FOM model (which is
+independent of σ 2 ) horizontally. Besides, we depict the lower and upper bound for σ 2 from section
+3.3 with dashed vertical lines. In the lower-left image, we show the optimal KS values obtained
+for both models depending on D. The lower-right image shows the corresponding σ 2 for those
+optimal KS. In bright, the optimal average σ 2 is shown whereas the dark regions are the minimum
+respectively maximum values for σ 2 such that we outperformed the FOM benchmark. We note that
+for both cases, the averaged optimal σ 2 is within the predicted bounds for σ 2 (depicted as dashed
+black horizontal lines). The optimal KS values do not change much depending on D, and the NID
+
+
+
+                                        D=2                                 0.8
+                                                                                                        D=20
+            0.8                                             NID                                                             NID
+                                                            IID                                                             IID
+            0.6                                             FOM             0.6                                             FOM
+
+        KS  0.4                                                       KS    0.4
+
+            0.2                                                             0.2
+
+            0.0                                                             0.0
+                      10 8       10 6        10 4   10 2   100                        10 8       10 6        10 4   10 2   100
+                                              2                                                               2
+
+                                                           NID *           10 1                                            NID *
+          0.020                                            IID *
+                                                           FOM
+                                                                      2
+                                                                           10 4
+          0.015
+      KS
+          0.010                                                                                                             IID *
+                                                                           10 1
+          0.005
+                                                                      2
+                                                                           10 4
+          0.000
+                  2          5          10          15           20               2          5          10          15           20
+                                             D                                                               D
+
+
+Figure 4: KS values for the NG- (blue) and IID-noise method (orange) depending on σ 2 ∈
+[10−9 , 10] and the embedding dimension D = 5, 10, 15, 20 in log-scale. For D = 2 (top left)
+and D = 20 (top right), the two vertical lines represent the lower and upper bound for σ 2 estimated
+according to Chapter ?? with 10K samples. We plot horizontally the KS value obtained from FOM.
+Bottom left: Optimal KS values depending on D. Bottom right: Optimal averaged σ 2 such that
+optimal KS is obtained (bright). The maximum and minimum σ 2 such that the FOM benchmark
+is outperformed (dark). The dashed horizontal lines are again the theoretical bounds. We used 10
+seeds for the error bars and plot in log-scale.
+
+                                                                                      D−d
+ 7. Note that the scaling factor depends on D, qn (x|x) = 1/(2πσ 2 )                   2     .
+
+
+                                                                      15
+                                                      H ORVAT AND P FISTER
+
+
+
+
+and IID models approach each other, as predicted.
+     Interestingly, the onset for the increase in the KS value for the NID noise is roughly 3 which
+is the radius of the circle. For increasing σ 2 , X̃ resembles more and more a double cone which is
+not diffeomorphic to R2 and thus the NF used to train the inflated distribution may not be able to
+capture the density close to the circle’s center correctly. Also, the Q−normal reachability is more
+and more violated with an increasing σ 2 .
+
+5.2 Densities on surfaces
+We show that we can learn different distributions on different manifolds, see table 2 for an overview
+of those manifolds and their characteristics.
+
+ Manifold         feature               U                            f (u)                                 det Gf (x)
+                                                                                 
+                                                               cos(z1 ) sin(z2 )
+     S2           closed         [0, 2π] × [0, π]              sin(z1 ) sin(z2 )                           sin(z2 )
+                                                                    cos(z2 )
+                                                                                      
+                                                           (1 + 0.6 cos(z2 )) cos(z1 )
+    T2            closed         [0, 2π] × [0, 2π]       (1 + 0.6 cos(z2 )) sin(z1 )               0.6(1 + 0.6 cos(z2 ))
+                                                                  0.6 sin(z2 )
+                                                                                 
+                                                               sinh(z1 ) cos(z2 )
+    H2         diffeom. to R2   [0, +∞) × [0, 2π]             sinh(z1 ) sin(z2 )           (sinh2 (z1 ) + cosh2 (z1 )) sinh2 (z1 )
+                                                                    cosh(z1 )
+                                                                               √                               √
+                                                               √ − cos(3π z)
+                                                                  
+                                                                                                           1+(3π z)2
+ thin spiral       open             (0, +∞)                 3π z              √                                √
+                                                                      sin(3π z)                             (3π z)2
+                                                                                      
+                                                          (α + 3πz2 ) cos(α + 3πz2 )
+ swiss roll        open           (0, 1) × (0, 1)                    21z1                       (63π)2 (1 + (0.5 + 2z2 )2 )
+                                                          (α + 3πz2 ) sin(α + 3πz2 )
+                                                                                   
+                                                             − cosh(|z1 |) cos(z2 )
+   (HS)2          chart 1       (−∞, 0] × [0, 2π)           − cosh(|z1 |) sin(z2 )       (sinh2 (|z1 |) + cosh2 (|z1 |)) cosh2 (|z1 |)
+                                                                  sinh(|z1 |)     
+                                                              cos(z2 ) cos(z1 + π)
+                  chart 2        [0, π2 ] × [0, 2π)         sin(z2 ) cos(z1 + π)                        cos(z1 + π)
+                                                                  sin(z1 + π)
+
+                                  Table 2: Characteristics of various manifolds.
+
+    In Figure 5, we show different target densities in data and latent space (columns A and B),
+along with the learned latent distributions using our method (as described in point 4. of the standard
+procedure) with the normal inflation-deflation method NID (column C). We take the model with σ 2
+corresponding to the best KS value. In the last column D, we show how the KS-statistics depends
+on σ 2 using IID, NID, and the FOM baseline. We refer to Appendix B.2, B.2.1 and B.3.1 for the
+training details, exact latent densities and additional figures showing the learned latent densities
+using IID and FOM.
+    Remarkable, our method performs well on a wide range of manifolds and different target dis-
+tributions. Whether the manifold is closed (A 1-2, 3-4), open (A 5-6, 7-9), or consists of multi-
+ple charts (A 10-11), whether the latent variables are idependent (B 1,3,6,8,10) or dependent (B
+2,4,5,9,11), whether the distribution is supported on points for which the Gram determinant is 0
+(A 1-2) or on points for which the Gram determinant is arbitrarily large (A 7), the induced latent
+density (and therefore the data-density p∗ (x)) is approximated well. This is not only reflected in the
+
+                                                                 16
+ D ENSITY ESTIMATION ON LOW- DIMENSIONAL MANIFOLDS : AN INFLATION - DEFLATION APPROACH
+
+
+
+
+visual similarity to the target distribution (columns B vs. C), but also in the KS statistics (column
+D). Surprisingly, the best KS values for the IID and NID methods are of the same order as the FOM
+baseline (tables in D). This is striking as the IID and NID methods are trained in data space, in con-
+trast to the FOM which is trained in latent space directly (see point 4. in the standard procedure).
+In some cases, the NID even outperforms the FOM significantly (see tables in D 2-3). The optimal
+KS value for IID is only slightly worse than the one for NID showing that indeed our method can
+even be used without any explicit knowledge of the manifold (except its dimensionality for the right
+scaling factor).
+Note that the NID method always allows for a greater range of σ 2 compared to IID, except for
+the thin spiral for which both curves have almost the same course (D 7). As an extreme case, the
+geometry of the hyperboloid H2 even allows for very large values of σ 2 when using NID (D 5-6).
+Notably, almost all the KS curves are U-shaped. However, for the torus (D 3-4) and swiss roll (D
+8-9) the KS value for IID decreases approaching σ 2 = 101 before increasing again. For increasing
+σ 2 , the induced latent                                                              2
+                    R distribution π̂u is increasingly flat. Then, certain values of σ lead to the right
+scaling such that U π̂u (u)du ≈ 1 which decreases the KS value.
+
+
+
+
+    Except for the Hyperboloid and thin spiral, D 6 and D 7, respectively, does the lower bound
+based on nearest neighbor statistics nicely predicts the magnitude of noise required to approximate
+p∗ (x) well using IID. Also the upper bound (which is > 10 for the Swiss Roll in both cases, see D
+8-9, and thus not seen in those figures) behaves as predicted. It is necessary (though not sufficient,
+see D 5-6) for σ 2 to be lower than this upper bound such that IID approximates NID well and thus
+can be used to approximate p∗ (x).
+
+                                                  17
+                                      H ORVAT AND P FISTER
+
+
+
+
+Figure 5: Columns A and B: Target density in data (A ) and latent space (B ) for various mani-
+folds and different latent distributions. Column C: Best learned density using our method with the
+method NID. Column D: KS vs. σ 2 plot for the IID and NID methods (we used 3 seeds for the
+error bars) with the KS value of FOM as horizontal line. Table in D: Optimal KS values for the
+different models (best, i.e. lowest, in bold). Vertical Lines in C Lower and upper bound (see point
+5. of the standard procedure).
+
+
+                                                18
+ D ENSITY ESTIMATION ON LOW- DIMENSIONAL MANIFOLDS : AN INFLATION - DEFLATION APPROACH
+
+
+
+
+Figure 5 (continuation): Columns A and B: Target density in data (A ) and latent space (B ) for
+various manifolds and different latent distributions. Column C: Best learned density using our
+method with the method NID. Column D: KS vs. σ 2 plot for the IID and NID methods (we used
+3 seeds for the error bars) with the KS value of FOM as horizontal line. Table in D: Optimal KS
+values for the different models (best, i.e. lowest, in bold). Vertical Lines in C Lower and upper
+bound (see point 5. of the standard procedure).
+
+
+
+                                               19
+                                               H ORVAT AND P FISTER
+
+
+
+
+5.3 Density estimation on SO(2)
+Finally, we consider the manifold consisting of orthonormal k−frames in Rn ,
+                              n                                             o
+                       Sn,k := V := [v1 , . . . , vk ] ∈ Rn×k s.t. V T V = 1 ,                                        (14)
+
+the Stiefel manifold. The dimension of this manifold is nk−(k+1)k/2. We consider the special case
+where n = k = 2 in the following. Then, S2,2 is the orthogonal group SO(2) with dim(S2,2 ) = 1.
+We can represent an element in SO(2) as 2 orthogonal vectors on the unit circle embedded in R2 .
+Therefore, as latent distribution πu , we consider a mixture of 1-dimensional von Mises distributions
+πu , and sample an element in [x, x⊥ ] ∈ SO(2) as follows:
+
+1. we sample u ∼ πu (u),
+
+2. set x = (cos(u), sin(u))T ,
+
+3. rotate x and set x⊥ = (− sin(u), cos(u))T .
+
+Finally, we concatenate x and x⊥ to a single vector in R4 and learn the corresponding density using
+an NF, see Appendix B.2 and B.2.1 for the training details and exact latent densities, respectively.
+    In Figure 7, we plot the induced latent distributions (see point 4. of the standard procedure)
+using NID and IID (with the σ 2 corresponding to the best KS value) on top of the true latent dis-
+tribution (Figures A and B). In Figure C, we show how the KS-statistics depends on σ 2 using IID,
+NID, and the FOM baseline.
+    Both, the NID and IID match the target distribution except at the peaks and some valleys of πu .
+The estimate using IID is smoother, however, note that the KS-statistics does not account for the
+smoothness of the estimate. Indeed, an estimate using NID with e.g. σ 2 = 0.01 yields a similar
+smooth curve as the IID (see Figure 11 in Appendix B.3.1).
+Surprisingly, the optimal KS value for IID is slightly better than the one for NID, both outperforming
+FOM (using a simple Gaussian-Kernel Density Estimate). However, NID always allows for a greater
+range of σ 2 compared to IID, as expected.
+
+5.4 Density estimation on MNIST
+Finally, we end this section with an application on the handwritten digit dataset MNIST, Lecun
+et al. (1998). The manifold hypothesis states that real-world data, such as images, can be described
+by a few key features only, thus populating a low-dimensional manifold in the high-dimensional
+embedding space.
+     To estimate the density of e.g. digit 1 images, both the inflation-deflation method and the
+M−flow need to know the manifold dimensionality d.8 Estimating this intrinsic dimensionality
+d is an active research area, see e.g. Hein and Audibert (2005) and Facco et al. (2017). For instance,
+Hein and Audibert (2005) estimate the intrinsic dimensionality of MNIST digit 1 to be roughly 8.
+     We test the utility of learned digit 1 likelihoods for out of distribution detection (OOD) using IID
+(isotropic inflation-deflation) and the M−flow. In Figure 8, we show the log-likelihood densities
+(estimated using kernel density estimation) on the MNIST test set after training on digit 1 images
+ 8. Note that the inflation-deflation method does only need to know the dimensionality d for the right scaling factor during
+    testing. The M−flow, however, needs to know d for training. In exchange, the M−flow learns a low-dimensional
+    representation which the inflation-deflation method does not.
+
+
+                                                            20
+ D ENSITY ESTIMATION ON LOW- DIMENSIONAL MANIFOLDS : AN INFLATION - DEFLATION APPROACH
+
+
+
+
+Figure 7: A: Learned latent density using NID (orange) on top of target latent density (blue). B:
+Learned latent density using IID (orange) on top of target latent density (blue). C: KS vs. σ 2 plot
+for IID and NID (we used 3 seeds for the error bars) with the KS value of FOM as horizontal line.
+Table in C: Optimal KS values for the different models (best, i.e. lowest, in bold). Vertical Lines
+in C: Lower and upper bound (see point 5. of the standard procedure).
+
+
+from the training set only. For the IID, we preprocess the training set by adding Gaussian noise
+with σ 2 = 0.1 to the 8-bit images.9 For the M−flow, we leave the training set unaltered. Though,
+we did not find this preprocessing (or the absence of it) to have a significant impact on the log-
+likelihoods for both methods. We refer to Appendix B.3 for more training details and additional
+plots for different preprocessing protocols.
+    In Figure 8, we want to highlight two interesting observations. First, the log-likelihoods of
+digits other than 1 are not significantly different using the IID or M−flow method for OOD. One
+can see this by comparing the area of intersection of the digit 1 density (orange) with the other
+digits (other colors). The greater this area, the more out of distribution examples (in this case
+MNIST digits other than 1) would be classified as digit 1 when using a naive classifier based on an
+adhoc log-likelihood threshold. This area is ≈ 0.07 for both methods. Our second observation is
+that the absolute log-likehood values differ substantially. As both method try to esitmate the density
+p∗ (x) supported on a low-dimensional manifold, we would have expected similar log-likelihood
+values. The fact that these values are several magnitudes apart, together with the observation that
+an inflation is not strictly necessary using an NF to learn the data-density (see Figure 12 in Section
+B.3.1), indicate that the MNIST digit 1 images do not strictly lie on a low-dimensional manifold
+embedded in RD , D = 784. In such a case, the M−flow would still try to fit the training set onto
+a manifold which may lead to overfitting and unforeseeable log-likelihood values when evaluating
+on a test set. In contrast, the IID method is by construction robust to overfitting as the addition of
+isotropic noise leads to similar log-likelihood values in the vicinity of the data-manifold.
+    Finally, we want to revisit our remark on the computational complexity of the M−flow, see
+Section 2 . To evaluate the density using the M−flow, one needs to calculate the Gram determinant
+which has a computational complexity of O(d2 D) + O(d3 ).10 Indeed, to evaluate 1000 digits using
+a batch size of 1, the M−flow needs about 17.5 hours. For the same amount, the inflation-deflation
+methods needs less than 10 seconds.
+ 9. Note that this is different to the usual uniform dequantization performed on images.
+10. The necessary Jacobian is computed using automatic differentiation.
+
+
+                                                          21
+                                                   H ORVAT AND P FISTER
+
+
+
+
+                                        flow                                                       IID
+         0.14        0                                                              0
+                     1                                                              1
+                     2                                                              2
+         0.12                                                       0.0008          3
+                     3
+                     4                                                              4
+         0.10        5                                                              5
+                     6                                                              6
+                     7                                              0.0006          7
+         0.08        8                                                              8
+                     9                                                              9
+         0.06                                                       0.0004
+
+         0.04
+                                                                    0.0002
+         0.02
+
+         0.00                                                       0.0000
+                50       40   30   20    10    0     10   20                 1000       0   1000         2000   3000   4000
+
+
+Figure 8: Log likelihoods on various MNIST test digits using M−flow (left) and IID (right) trained
+on digit 1 only.
+
+
+6. Discussion
+To overcome the limitations of NFs to learn a density p∗ (x) defined on a low-dimensional manifold,
+we proposed to embed the manifold into the ambient space such that it becomes diffeomorphic to
+RD , learn this inflated density using an NF, and, finally, deflate the inflated density according to
+theorem 4. There, we provided sufficient conditions on the choice of inflation such that we can
+compute p∗ (x) exactly. Our method depends on some critical points which we addressed in Section
+3.3. So far, the magnitude of noise σ 2 when using NFs on real-world data is somewhat chosen ar-
+bitrarily. As a step to overcome this arbitrariness, we derived an upper bound for σ 2 in proposition
+7 and established an interesting connection to the manifold learning literature in theorem 8 . How-
+ever, proposition 7 may not be very useful as such in real-world application and numerical methods
+need to be considered which potentially suffer from the curse of dimensionality. On a more positive
+note, our various experiments on different manifolds suggest that a great range for σ 2 lead to good
+results, even when using full Gaussian noise. Thus, including σ 2 into the standard hyperparameter
+search will likely suffice.
+Our theoretical results open new research avenues. Using full Gaussian noise to learn the inflated
+distribution smears information on p∗ (x), in particular, if p∗ (x) has many local extrema. This loss
+of information may be especially impactful in out of distribution (OOD) detection or when it comes
+to adversarial robustness. Therefore, developing methods that allow generating noise in the mani-
+fold’s normal space could improve the performance of NFs on such tasks.
+Another interesting direction is to exploit the product form of equation (7) and learn low-dimensional
+representations by forcing the NF to be noise insensitive in the first d-components and noise sen-
+sitive in the remaining ones. Inverting the corresponding flow allows sampling directly on the
+manifold.
+
+
+
+
+                                                               22
+ D ENSITY ESTIMATION ON LOW- DIMENSIONAL MANIFOLDS : AN INFLATION - DEFLATION APPROACH
+
+
+
+
+Acknowledgments
+
+We would like to thank Johann Brehmer for clarifying discussions on the manifold flow, and Simone
+C. Surace for useful discussions on manifolds.
+This study has been supported by the Swiss National Science Foundation grant 31003A 175644.
+
+Appendix A. Appendix
+A.1 Proof of theorem 4
+Let x ∈ X . Since X is a d−dimensional C 2 manifold, there exists an open neighborhood Bx of x
+in X , an open set Ux in Rd , and an invertible map f : Ux 7→ Bx , Ux ⊂ Rd , such that f and f −1
+are twice continuously differentiable. It follows that the Gram determinant of f is non-zero for all
+x ∈ Bx , i.e. det Gf (x) 6= 0 ∀x ∈ Bx . We exploit this by constructing a local diffeomorphism f˜ on
+                         S
+the inflated space Xe = x∈X Nqn (·|x) in the following.
+For that, we denote by Au the matrix with columns consisting of normal vectors spanning the
+normal space in x = f (u), u ∈ Ux . Without loss of generality we can set det ATu Au = 1. With
+Vx ⊂ RD−d , we define f˜ : Ux × Vx ⊂ Rd × RD−d → Bex for some Bex ⊂ Xe as follows:
+                                             f˜(u, v) = f (u) + Au v.                                              (15)
+Note that, by assumption, 0 ∈ Vx . Thus, for v sufficiently small, i.e. ||v|| < ε for some ε > 0, f˜ is
+indeed a diffeomorphism which follows from the inverse function theorem.11 Our key observation
+is that
+                                     det Gf˜(x) = det Gf (x)                                     (16)
+which allows us to relate the density on Xe to the density on X . For the sake of clarity, we prove
+equation (16) in Lemma 10 below.
+     Now let x̃ = x + εn ∈ Xe such that x̃ ∈ Bex . Since X is Q−normally reachable, PX̃ −almost all
+x̃ are uniquely determined by some (u, v)T = f˜−1 (x̃) ∈ Ux × Vx , and since u and v are sampled
+independently by assumption, it must hold that
+                                                                  1
+                                      qn (x̃) = (det Gf˜(x̃))− 2 πu (u)πv (v)                                      (17)
+where πv (v) is the noise generating latent distribution. Note that qn (x̃) is the density of dPX̃ with
+respect to the volume form dVf˜. For x̃ = x, we have that v = 0 and thus
+                                                                  1
+                                     qn (x) = (det Gf˜(x))− 2 πu (u)πv (0).                                        (18)
+Now since det Gf˜(x) = det Gf (x), we have that
+                                                                  1
+                                      qn (x) =(det Gf˜(x))− 2 πu (u)πv (0)
+                                                                  1
+                                              =(det Gf (x))− 2 πu (u)πv (0)
+                                              =p∗ (x)πv (0)
+                                              =p∗ (x)qn (x|x)                                                      (19)
+11. In fact, we need to show that det Jf˜(u, 0) 6= 0 for all (u, 0). Because this implies the existence of a local neigh-
+    borhood such that f˜ is diffeomorphic to the image of this local neighborhood. That det Jf˜(u, 0) 6= 0 follows
+    immediately from Lemma 10 .
+
+
+                                                          23
+                                        H ORVAT AND P FISTER
+
+
+
+
+where in the last step we have used that the Gram determinant of the normal space generating
+mapping is 1 such that πv (0) = qn (x|x). As x was chosen arbitrarily on the manifold, this ends the
+proof.
+
+Lemma 10 For f˜, f and x as defined above, we have that det Gf˜(x) = det Gf (x).
+
+Proof The Jacobian of f˜ is given by
+                                                          ∂
+                                                                        
+                               Jf˜(u, v) =       Jf (u) + ∂u Au v   Au                             (20)
+
+        ∂
+where ∂u   denotes the Jacobian of a function depending on u, and the dashed line seperates two
+block matrices. Here we need that f ∈ C 2 to ensure the Jacobian is real. For points on the manifold
+is v = 0, and thus the Gram determinant reduces to
+                                                            
+                        det Gf˜(x) = det Jf˜(u, 0)T Jf˜(u, 0)
+                                            Jf (u)T Jf (u) Jf (u)T · Au
+                                                                          
+                                   = det                                                        (21)
+                                            ATu · Jf (u)T      ATu Au
+                                            Jf (u)T Jf (u) 0d×D−d
+                                                                     
+                                   = det                                                        (22)
+                                               0D−d×d       ATu Au
+                                    = det Jf (u)T Jf (u) · det ATu Au                              (23)
+                                                    T
+                                    = det Jf (u) Jf (u)                                            (24)
+                                    = det Gf (x)                                                   (25)
+
+where for the third equality we have exploited the fact that the column vectors of Jf and Au are
+orthogonal. This was to be shown.
+
+
+
+A.2 Proof of proposition 5
+This follows immediately from the universality of standard NFs, see Section 2, and theorem 4.
+
+A.3 Proof of statement in Remark 6
+We denote the probability measure of the random variable X as PX and it is defined on (X , B(X ))
+where B(X ) is the set of Borel sets in RD intersected with X . For a realisation of X, say x, we
+denote the probability measure of the shifted random variable x + En as PX̃|X=x and it is defined on
+(Nx , B(Nx )). We extend both measures to (RD , B(RD )) by setting the probabilities to 0 whenever
+a set A ∈ B(RD ) has no intersection with X or Nx , respectively. For instance, that means for
+x̃ ∈ Nx that
+
+   P[x + En ∈ (x̃, x̃ + dx̃)] =P[x + En ∈ (x̃, x̃ + dx̃) ∩ Nx ] = PX̃|X=x [(x̃, x̃ + dx̃) ∩ Nx ]   (26)
+
+where (x̃, x̃ + dx̃) denotes an infinitesimal volume element around x̃.
+    The mapping (x, εn ) 7→ x + εn is B(RD ) × B(RD )−measurable, and thus X̃ = X + En is a
+random variable on (RD , B(RD )) and has the pushforward of P(X,En ) with regard to the mapping
+
+                                                     24
+ D ENSITY ESTIMATION ON LOW- DIMENSIONAL MANIFOLDS : AN INFLATION - DEFLATION APPROACH
+
+
+
+
+(x, εn ) → x + εn as probability measure where P(X,En ) is the joint measure of X and En . Thus, for
+A ∈ B(Xe), we have that
+
+                     PX̃ (A) = P(X,En ) {(x, εn ) ∈ RD × RD |x + εn ∈ A} .
+                                                                            
+                                                                                               (27)
+
+Now let x̃ ∈ Nx for an x ∈ X . Since X is Q−normally reachable, PX̃ −almost all x̃ are uniquely
+determined by (x, εn ) such that x̃ = x + εn . Therefore, we have for PX̃ −almost all x̃ = x + εn that
+                                                                                             
+      PX̃ ((x̃, x̃ + dx̃) ∩ Xe) = P(X,En ) {(x, εn ) ∈ RD × RD |x + εn ∈ (x̃, x̃ + dx̃) ∩ Xe}
+                                                                
+                                = P X + En ∈ (x̃, x̃ + dx̃) ∩ Xe
+                                 = P (X ∈ (x, x + dx) ∩ X ) · P (x + En ∈ (x̃, x̃ + dx̃) ∩ Nx )
+                                 = PX ((x, x + dx) ∩ X ) · PX̃|X=x ((x̃, x̃ + dx̃) ∩ Nx )          (28)
+
+where for the first equality we used equation (27) and for the third the fact that (x, εn ) is almost
+surely uniquely determined by x̃.
+    Both probability measures on the right-hand side have a density. For PX with respect to dVf ,
+see Section 2, this density is p∗ (x). Similarly, since Nx is a linear subspace of RD , qn (x̃|x) is the
+density of PX̃|X=x with respect to a volume form dVh where h is the mapping from RD−d to Nx .
+Then, the corresponding density of PX̃ with respect to the product measure V⊗ := Vf ⊗ Vh is given
+by
+
+                                          qn⊗ (x̃) = p∗ (x)qn (x̃|x)                               (29)
+
+and it holds that
+                      Z                          Z Z
+                            qn⊗ (x̃)dV⊗ (x̃) =              p∗ (x)qn (x̃|x)dVh (x̃)dVf (x)
+                       Xe
+                                                 ZX    Nx
+                                                       ∗
+                                           =          p (x)dVf (x)
+                                                  X
+                                           =1,                                                     (30)
+
+as needed for a density on Xe. This ends the proof.
+
+A.4 Proof of proposition 7
+The generating function f is an embedding for X and X = f (u) has the density p∗ (x) for x ∈ X .
+We may extend the domain of p∗ (x) to include all points x ∈ RD using the Dirac-delta function.
+We denote this density with p̄(x) at it is given by
+                                           Z
+                                 p̄(x) =       δ(x − f (u))πu (u)dz,                        (31)
+                                                 U
+
+see Au and Tam (1999). After inflating X, we have that
+                                        Z
+                              pΣ (x̃) =    N (x̃; f (u), Σ)πu (u)dz                                (32)
+                                                 U
+
+
+                                                           25
+                                           H ORVAT AND P FISTER
+
+
+
+
+with covariance matrix Σ ∈ RD×D where for Σ = σ 2 I we have that limσ→0 pΣ (x̃) = p̄(x̃).
+Assume x̃ = x for some x ∈ X . We Taylor expand f (u) around u0 = f −1 (x) up to first order,
+
+                                   f (u) ≈ f (u0 ) + Jf (u0 )(u − u0 ),                               (33)
+
+and πu (u) up to second order,
+
+                                                         1
+                πu (u) ≈ πu (u0 ) + πu (u0 )0 (u − u0 ) + (u − u0 )T πu00 (u0 )(u − u0 ).             (34)
+                                                         2
+
+where πu (u0 )0 denotes the gradient and πu00 (u0 ) the Hessian of π evaluated at u0 , thus πu (u0 )0 ∈ Rd
+and πu00 (u0 ) ∈ Rd×d . Then, we can approximate pΣ (x) as follows:
+                                        Z                                            
+                              1                       1         T T −1
+              pΣ (x) ≈ p                    exp − (u − u0 ) Jf Σ Jf (u − u0 ) ·
+                         (2π)D det(Σ) U               2
+                                                                                        
+                                     0      T             1           T 00
+                       · πu (u0 ) + πu (u0 ) (u − u0 ) + (u − u0 ) πu (u0 )(u − u0 ) dz.               (35)
+                                                          2
+
+Now define Σ̂−1 = JfT Σ−1 Jf . Then,
+                      q
+                       det(Σ̂)        Z                                                
+                                                  1              1         T −1
+       pΣ (x) ≈ p                          q                exp − (u − u0 ) Σ̂ (u − u0 ) ·
+                 (2π)D−d det(Σ)        U                         2
+                                            (2π)d det(Σ̂)
+                                                     1
+                 · (πu (u0 ) + πu0 (u0 )T (u − u0 ) + (u − u0 )T πu00 (u0 )(u − u0 ))dz.              (36)
+                                                     2
+Thus, we can exploit the Gaussian in U-space and get
+                          q
+                            det(Σ̂)                1 
+                                        (πu (u0 ) + E (u − u0 )T πu00 (u0 )(u − u0 ) )
+                                                                                    
+            pΣ (x) ≈ p
+                        (2π)D−d det(Σ)             2
+                          q
+                            det(Σ̂)                1
+                   =p                   (πu (u0 ) + ||πu00 (u0 ) Σ̂||+ ),                             (37)
+                        (2π)D−d det(Σ)             2
+
+where stands for the elementwise multiplication and ||A||+ = di,j=1 Aij for a Rd × Rd matrix
+                                                                  P
+A.
+   For the special case where Σ = σ 2 ID , we can simplify this expression by exploiting that
+
+                                 q
+                                  det(Σ̂)        1        σ −D
+                            p               =     D−d
+                                                          p
+                             (2π)D−d det(Σ)   (2π) 2 σ −d det Gf
+                                                       1
+                                            =        D−d p       .                                    (38)
+                                                   2
+                                              (2πσ ) 2    det Gf
+
+Thus, in total, we get for this special choice of Σ
+
+                                                      26
+ D ENSITY ESTIMATION ON LOW- DIMENSIONAL MANIFOLDS : AN INFLATION - DEFLATION APPROACH
+
+
+
+
+                                  1                       σ2
+           pσ (x) ≈              D−d           (πu (u0 ) + ||πu00 (u0 )       (JfT Jf )−1 ||+ )
+                                                          2
+                                       p
+                      (2πσ 2 )    2     det Gf
+                                  1                            σ2
+                  =              D−d           πu (u0 )(1 +          ||πu00 (u0 )     (JfT Jf )−1 ||+ )   (39)
+                                                            2π  (u )
+                                       p
+                      (2πσ 2 )    2     det Gf                 u 0
+
+
+We assume now
+                                     σ2
+                                            ||π 00 (u0 )    (JfT Jf )−1 ||+  1.                          (40)
+                                   2πu (u0 ) u
+                      D−d
+Note that 1/(2πσ 2 ) 2 from equation (39) is exactly the normalization constant obtained when
+                                                                                     D−d
+inflating the manifold with Gaussian noise in the normal space, qn (x|x) = 1/(2πσ 2 ) 2 . What
+follows is that limσ→0 pσ (x)/qn (x|x) = p∗ (x) as we wanted to show.
+
+A.5 Proof of theorem 8
+The result follows directly from the definition of the reach number τX of X . It is defined as
+the supremum of all r ≥ 0 such that the orthogonal projection prX on X is well-defined on the
+r−neighbourhood X r of X ,
+
+                                        X r := {x̃ ∈ RD | dist(x̃, X ) ≤ r}                               (41)
+
+where dist(x̃, X ) denotes the distance of x̃ to X . Thus,
+
+  τX = sup r ≥ 0 | ∀x̃ ∈ RD , dist(x̃, X ) ≤ r =⇒ ∃!x ∈ X s.t. dist(x̃, X ) = ||x̃ − x|| , (42)
+          
+
+
+see Definition 2.1. in Berenfeld and Hoffmann (2019). By assumption τX > 0. Thus for all
+x̃ ∈ X τX we have that x := prX (x̃) is unique. Since X is a closed manifold, it must hold that
+x̃ ∈ Nx where Nx denotes the normal space in x. Let the noise generating distributions be a
+uniform distribution on the ball with radius τX , thus
+
+                                  qn (x̃|x) = Uniform(x̃; B(x, τX ) ∩ Nx ),                               (43)
+
+whereSB(x, τX ) denotes a D−dimensional ball with radius τX and center x. Then, we have for
+Xe = x∈X Nqn (·|x) that
+                                       Xe = X τX .                                     (44)
+
+Thus, X is Q−normally reachable where Q := {qn (·|x)}x∈X .
+
+Appendix B. Experiments
+For all expriments, we use Adam optimizer with an initial learning rate 0.1, a learning rate decay of
+0.5 after 2000 optimization steps without improvement (learning rate patience). We use a batch size
+of 200. No hyperparameter fine-tuning was done.
+
+                                                           27
+                                      H ORVAT AND P FISTER
+
+
+
+
+B.1 Technical details for circle experiments
+
+We use a BNAF (Block Neural Autoregressive Flow) to learn the inflated density, see table 3 for the
+details. There, we report the number of hidden layers, hidden dimensions (which scales with the
+dimensionality of the embedding space), total parameters of the model, and, finally, the number of
+gradient steps (iterations).
+   For the FOM and χ2 −noise models, we use the same architecture as for the D = 2 case.
+
+
+
+
+ Data dimension     hidden layers   hidden dimension     total parameters   iterations
+        2                3                100                 31,204          70000
+        5                3                250                192,010          70000
+       10                3                 500               764,000          70000
+       15                3                 750              1,716,030        100000
+       20                3                1000              3,048,040        100000
+
+                          Table 3: BNAF details for circle experiments.
+
+
+
+
+B.2 Technical details for density estimation tasks
+
+We use a BNAF (Block Neural Autoregressive Flow) to learn the inflated density, see table 4 for the
+details. There, we report the number of hidden layers, hidden dimensions, total parameters of the
+model, and, finally, the number of gradient steps (iterations).
+
+
+
+
+ Data dimension     hidden layers   hidden dimension     total parameters   iterations
+        1                6                210                 31,204          50000
+        2                6                210                268,384          50000
+        3                6                210                268,806          50000
+        4                6                200                244,408          50000
+
+                    Table 4: BNAF details for density estimation experiments.
+
+
+
+
+B.2.1 L ATENT DENSITIES
+
+In table 5 we show the latent densities used in the experiments in order of appereance.
+
+                                                28
+D ENSITY ESTIMATION ON LOW- DIMENSIONAL MANIFOLDS : AN INFLATION - DEFLATION APPROACH
+
+
+
+
+Manifold      πu (u) ∝                                                                                  Parameters
+              P4
+S2                   exp(6 cos(u1 − µi )) · exp(6 cos(2(u2 − mi )))                                     table 6
+              Pi=1
+                 2                                                     1
+                 i=1 exp(6 cos(u1 − µi )) · exp(6 cos(2(u2 − mi ))) + 2π · 2 exp(50 cos(2(u2 − m3 )))   table 7
+              P3
+T2               i=1 exp(2 cos(u1 − µi )) · exp(2 cos(u2 − mi ))                                        table 8
+               1
+              2π exp(2 cos(u1 + u2 − 1.94))
+              2 exp − u21 2π
+                          1
+H2
+              1
+              2 exp(6 cos(u2 − u1 − π))
+               1
+thin spiral   0.3 exp(0.3z)
+              P3
+swiss roll       i=1 exp(κ cos(2πu1 − µi )) · exp(κ cos(2πu2 − µi ))                                    table 9
+               1
+              2π · 2π exp(κ cos(2π(u2 − u1 )))
+
+(HS)2
+              P3
+                 i=1 exp(κ cos(u1 − µi )) · exp(κ cos(u2 − µi ))
+              1
+              2 exp(0.3|u1 |) exp(κ cos(u2 − u1 − π))
+              P4
+SO(2)            i=1 exp(6 cos(u1 − µi )) · exp(6 cos(u2 − mi ))                                        table 10
+
+                                           Table 5: Latent densities.
+
+
+
+
+                                                    i    µi    mi
+                                                         π      π
+                                                    1     2     4
+                                                          π    3π
+                                                    2     2     4
+                                                         3π     π
+                                                    3     2     4
+                                                         3π    3π
+                                                    4     2     3
+
+                             Table 6: Mixture parameters of von Mises on S2 .
+
+
+
+
+                                                    i    µi    mi
+                                                                π
+                                                    1    0      2
+                                                               3π
+                                                    2    π      2
+
+                             Table 7: Mixture parameters of von Mises on S2 .
+
+
+
+
+                                                i        µi     mi
+                                                1       0.21   2.85
+                                                2       1.89   6.18
+                                                3       3.77   1.56
+
+                            Table 8: Mixture parameters of von Mises on T2 .
+
+
+                                                          29
+                                              H ORVAT AND P FISTER
+
+
+
+
+                                                    i       µi        mi
+                                                    1       0.1       0.1
+                                                    2       0.5       0.8
+                                                    3       0.8       0.8
+
+                           Table 9: Mixture parameters of von Mises on swiss roll.
+
+
+
+                                                        i     µi
+                                                        1      0
+                                                        2     − π2
+                                                                  π
+                                                        3         2
+                                                        4         π
+
+                           Table 10: Mixture parameters of von Mises on SO(2).
+
+
+B.3 Density estimation on MNIST digit 1
+
+For fair comparison, we tried to use the same architectures for the IID and M−flow. As the latter
+requires to invert the flow during training, we have used rational-quadratic splines12 for the flows
+which can be efficiently inverted, see Durkan et al. (2019) and table 11. Note that the M−flow
+learns the latent density using an additional flow fφ after learning to reconstruct the data using fψ ,
+see Brehmer and Cranmer (2020).
+
+                                 flow fψ                                    flow hφ
+ model       # couplings    coupling type                     # couplings   coupling type                  #paramters
+ IID         10             spline with B = 11,K = 10         -             -                              14M
+ M-flow      10             spline with B = 11,K = 10         10            spline with B = 11,K = 10      14.3M
+
+
+               Table 11: Architectures for standard IID and M−flow on MNIST digit 1.
+
+
+    We train on 100 epochs with a batch size of 100, and take the model yielding the best result on
+the validation set (10% of training set). We use AdamW optimizer (Loshchilov and Hutter (2017))
+and anneal the learning rate to 0 after 100 epochs using a cosine schedule (Loshchilov and Hutter
+(2016)).
+    We apply weight decay with a prefactor of 10−6 without dropout. Furthermore, a L2 −regularization
+on the latent variable with a prefactor of 0.01 was used to stabilize the training.
+
+
+12. An interval [−B, B] is split into K equidistant bins, and on each subinterval, a rational-quadratic spline is defined
+    such that the derivatives are continuous at the boundary points. The parameters of the splines are again outcomes of
+    neural networks. We refer to B as the spline range and K as the bin size in the following. Outside of the interval
+    [−B, B], the transformation is set to the identity.
+
+
+                                                             30
+ D ENSITY ESTIMATION ON LOW- DIMENSIONAL MANIFOLDS : AN INFLATION - DEFLATION APPROACH
+
+
+
+
+B.3.1 A DDITIONAL F IGURES
+
+
+
+
+We show the performance of the IID, FOM together with the NID method on the density estimation
+tasks from Section 5.3 in Figure 9 and 10. In Figure 11, we show the learned latent density using
+NS on the SO(2) with σ 2 = 0.01, as motivated in the main text.
+
+                                               31
+                                      H ORVAT AND P FISTER
+
+
+
+
+Figure 9: Columns A and B: Target density in data (A ) and latent space (B ) for various manifolds
+and different latent distributions. Column C: Best learned density using our method with NID.
+Column D: Best learned density using our method with IID. Column D: Learned density using
+FOM.
+
+
+
+                                               32
+ D ENSITY ESTIMATION ON LOW- DIMENSIONAL MANIFOLDS : AN INFLATION - DEFLATION APPROACH
+
+
+
+
+Figure 10: Columns A and B: Target density in data (A ) and latent space (B ) for various manifolds
+and different latent distributions. Column C: Best learned density using our method with NID.
+Column D: Best learned density using our method with IID. Column D: Learned density using
+FOM.
+
+
+
+
+                                                33
+                                                    H ORVAT AND P FISTER
+
+
+
+
+Figure 11: A: Learned latent density using NID (orange) on top of target latent density (blue). B:
+Learned latent density using IID (orange) on top of target latent density (blue). C: KS vs. σ 2 plot
+for IID and NID (we used 3 seeds for the error bars) with the KS value of FOM as horizontal line.
+Table in C: Optimal KS values for the different models. Vertical Lines in C: Lower and upper
+bound (see point 5. of the standard procedure).
+
+
+                     flow with Gaussian 2 = 0.1 dequantization                                IID with no dequantization
+                                                                      0.0014          0
+                     0
+         0.14        1                                                                1
+                     2                                                0.0012          2
+                     3                                                                3
+         0.12        4                                                                4
+                     5                                                0.0010          5
+         0.10        6                                                                6
+                     7                                                                7
+                     8                                                0.0008          8
+         0.08        9                                                                9
+                                                                      0.0006
+         0.06
+
+         0.04                                                         0.0004
+
+         0.02                                                         0.0002
+
+         0.00                                                         0.0000
+                50       40   30   20     10    0     10   20                  1000       0      1000   2000    3000   4000   5000
+
+
+Figure 12: Log likelihoods on various MNIST test digits using M−flow (left) and IID (right)
+trained on digit 1 only.
+
+
+B.4 Manifold Flow for the mixture of von Mises distributions on S 2
+In this Subsection, we apply the manifold flow, see Section 4, on a mixture of von Mises distri-
+butions on a sphere. We do not attempt to find the optimal hyperparameters and training settings
+(such as batch- and training size, optimization method, or training scheduler) to maximize the per-
+formance.
+    The manifold flow (MF) proposed by Brehmer and Cranmer, 2020 uses two flows, one for
+encoding the data manifold to the latent space, and another for learning the latent density. To avoid
+calculating the Gram determinant of the encoding flow, they proposed different training procedures,
+an alternating, and a sequential (see Section 4 for more details). In Figure 13, we show that both
+
+                                                                 34
+ D ENSITY ESTIMATION ON LOW- DIMENSIONAL MANIFOLDS : AN INFLATION - DEFLATION APPROACH
+
+
+
+
+methods learn the density reasonable good (top left and right). However, if we add Gaussian noise
+with magnitude 0.01 to the dataset, the two training schemes lead to very different results (bottom
+left and right). This illustrates the drawback of not having a unified maximum likelihood objective.
+We used the same model and training settings as for a similar dataset (a two-dimensional manifold
+embedded in R3 ) studied in Brehmer and Cranmer, 2020.
+
+
+
+
+                             Alternate                           Sequential
+
+
+
+
+               z2  2                               z2
+
+
+
+                   00                          2        0                           2
+                                 z1                                  z1
+                        Alternate with noise                Sequential with noise
+
+
+
+
+               z2  2                               z2
+
+
+
+                   00                          2        0                           2
+                                 z1                                  z1
+
+
+Figure 13: Performance of MF on the mixture of von Mises distributions on a sphere (top) and noisy
+sphere (bottom), using different training schemes (alternating left, and sequential right).
+
+
+
+
+                                                   35
+                                     H ORVAT AND P FISTER
+
+
+
+
+References
+Chi Au and Judy Tam. Transforming variables using the dirac generalized function. The American
+  Statistician, 53(3):270–272, 1999. doi: 10.1080/00031305.1999.10474472. URL https://
+  www.tandfonline.com/doi/abs/10.1080/00031305.1999.10474472.
+
+Jan Jetze Beitler, Ivan Sosnovik, and Arnold Smeulders. Pie: Pseudo-invertible encoder. 2018.
+
+Clément Berenfeld and Marc Hoffmann. Density estimation on an unknown submanifold. arXiv
+  preprint arXiv:1910.08477, 2019.
+
+Johann Brehmer and Kyle Cranmer. Flows for simultaneous manifold learning and density estima-
+  tion. Advances in Neural Information Processing Systems, 33, 2020.
+
+Edmond Cunningham, Renos Zabounidis, Abhinav Agrawal, Ina Fiterau, and Daniel Sheldon. Nor-
+  malizing flows across dimensions. arXiv preprint arXiv:2006.13070, 2020.
+
+Nicola De Cao, Wilker Aziz, and Ivan Titov. Block neural autoregressive flow. In Uncertainty in
+  Artificial Intelligence, pages 1263–1273. PMLR, 2020.
+
+Manfredo P Do Carmo. Differential geometry of curves and surfaces: revised and updated second
+ edition. Courier Dover Publications, 2016.
+
+Conor Durkan, Artur Bekasov, Iain Murray, and George Papamakarios. Neural spline flows. In
+  Advances in Neural Information Processing Systems, pages 7511–7522, 2019.
+
+Elena Facco, Maria d’Errico, Alex Rodriguez, and Alessandro Laio. Estimating the intrinsic dimen-
+  sion of datasets by a minimal neighborhood information. Scientific reports, 7(1):1–8, 2017.
+
+Charles Fefferman, Sanjoy Mitter, and Hariharan Narayanan. Testing the manifold hypothesis.
+  Journal of the American Mathematical Society, 29(4):983–1049, 2016.
+
+Wendelin Feiten, Muriel Lang, and Sandra Hirche. Rigid motion estimation using mixtures of
+ projected gaussians. In Proceedings of the 16th International Conference on Information Fusion,
+ pages 1465–1472. IEEE, 2013.
+
+Robert J Geller. Earthquake prediction: a critical review. Geophysical Journal International, 131
+  (3):425–450, 1997.
+
+Mevlana C Gemici, Danilo Rezende, and Shakir Mohamed. Normalizing flows on riemannian
+ manifolds. arXiv preprint arXiv:1611.02304, 2016.
+
+Thomas Hamelryck, John T Kent, and Anders Krogh. Sampling realistic protein conformations
+  using local structural bias. PLoS Comput Biol, 2(9):e131, 2006.
+
+Matthias Hein and Jean-Yves Audibert. Intrinsic dimensionality estimation of submanifolds
+ in rd. In Proceedings of the 22nd International Conference on Machine Learning, ICML
+ ’05, page 289–296, New York, NY, USA, 2005. Association for Computing Machinery.
+ ISBN 1595931805. doi: 10.1145/1102351.1102388. URL https://doi.org/10.1145/
+ 1102351.1102388.
+
+                                               36
+ D ENSITY ESTIMATION ON LOW- DIMENSIONAL MANIFOLDS : AN INFLATION - DEFLATION APPROACH
+
+
+
+
+Chin-Wei Huang, David Krueger, Alexandre Lacoste, and Aaron Courville. Neural autoregres-
+  sive flows. volume 80 of Proceedings of Machine Learning Research, pages 2078–2087, Stock-
+  holmsmässan, Stockholm Sweden, 10–15 Jul 2018. PMLR.
+
+Chin-Wei Huang, Laurent Dinh, and Aaron Courville. Augmented normalizing flows: Bridging
+  the gap between generative flows and latent variable models. arXiv preprint arXiv:2002.07101,
+  2020.
+
+Hyeongju Kim, Hyeonseung Lee, Woo Hyun Kang, Joun Yeop Lee, and Nam Soo Kim. Softflow:
+  Probabilistic framework for normalizing flow on manifolds. Advances in Neural Information
+  Processing Systems, 33, 2020.
+
+Diederik P Kingma and Prafulla Dhariwal. Glow: Generative flow with invertible 1x1 convolutions.
+  arXiv preprint arXiv:1807.03039, 2018.
+
+Y. Lecun, L. Bottou, Y. Bengio, and P. Haffner. Gradient-based learning applied to document
+  recognition. Proceedings of the IEEE, 86(11):2278–2324, 1998. doi: 10.1109/5.726791.
+
+J.M. Lee. Introduction to Riemannian Manifolds. Graduate Texts in Mathematics. Springer Inter-
+  national Publishing, 2019.
+
+Ilya Loshchilov and Frank Hutter. Sgdr: Stochastic gradient descent with warm restarts. arXiv
+   preprint arXiv:1608.03983, 2016.
+
+Ilya Loshchilov and Frank Hutter.     Decoupled weight decay regularization.     arXiv preprint
+   arXiv:1711.05101, 2017.
+
+Aaron Lou, Derek Lim, Isay Katsman, Leo Huang, Qingxuan Jiang, Ser-Nam Lim, and Christopher
+  De Sa. Neural manifold ordinary differential equations. arXiv preprint arXiv:2006.10254, 2020.
+
+Emile Mathieu and Maximilian Nickel. Riemannian continuous normalizing flows. arXiv preprint
+ arXiv:2006.10605, 2020.
+
+Danilo Rezende and Shakir Mohamed. Variational inference with normalizing flows. In Interna-
+  tional Conference on Machine Learning, pages 1530–1538. PMLR, 2015.
+
+Danilo Jimenez Rezende, George Papamakarios, Sébastien Racaniere, Michael Albergo, Gurtej
+  Kanwar, Phiala Shanahan, and Kyle Cranmer. Normalizing flows on tori and spheres. In Inter-
+  national Conference on Machine Learning, pages 8083–8092. PMLR, 2020.
+
+Han Zhang, Xi Gao, Jacob Unterman, and Tom Arodz. Approximation capabilities of neural
+  ODEs and invertible residual networks. In Hal Daumé III and Aarti Singh, editors, Proceed-
+  ings of the 37th International Conference on Machine Learning, volume 119 of Proceedings
+  of Machine Learning Research, pages 11086–11095. PMLR, 13–18 Jul 2020. URL https:
+  //proceedings.mlr.press/v119/zhang20h.html.
+
+
+
+
+                                              37
+

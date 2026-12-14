@@ -1,0 +1,59 @@
+                                        H ORVAT AND P FISTER
+
+
+
+
+where in the last step we have used that the Gram determinant of the normal space generating
+mapping is 1 such that πv (0) = qn (x|x). As x was chosen arbitrarily on the manifold, this ends the
+proof.
+
+Lemma 10 For f˜, f and x as defined above, we have that det Gf˜(x) = det Gf (x).
+
+Proof The Jacobian of f˜ is given by
+                                                          ∂
+                                                                        
+                               Jf˜(u, v) =       Jf (u) + ∂u Au v   Au                             (20)
+
+        ∂
+where ∂u   denotes the Jacobian of a function depending on u, and the dashed line seperates two
+block matrices. Here we need that f ∈ C 2 to ensure the Jacobian is real. For points on the manifold
+is v = 0, and thus the Gram determinant reduces to
+                                                            
+                        det Gf˜(x) = det Jf˜(u, 0)T Jf˜(u, 0)
+                                            Jf (u)T Jf (u) Jf (u)T · Au
+                                                                          
+                                   = det                                                        (21)
+                                            ATu · Jf (u)T      ATu Au
+                                            Jf (u)T Jf (u) 0d×D−d
+                                                                     
+                                   = det                                                        (22)
+                                               0D−d×d       ATu Au
+                                    = det Jf (u)T Jf (u) · det ATu Au                              (23)
+                                                    T
+                                    = det Jf (u) Jf (u)                                            (24)
+                                    = det Gf (x)                                                   (25)
+
+where for the third equality we have exploited the fact that the column vectors of Jf and Au are
+orthogonal. This was to be shown.
+
+
+
+A.2 Proof of proposition 5
+This follows immediately from the universality of standard NFs, see Section 2, and theorem 4.
+
+A.3 Proof of statement in Remark 6
+We denote the probability measure of the random variable X as PX and it is defined on (X , B(X ))
+where B(X ) is the set of Borel sets in RD intersected with X . For a realisation of X, say x, we
+denote the probability measure of the shifted random variable x + En as PX̃|X=x and it is defined on
+(Nx , B(Nx )). We extend both measures to (RD , B(RD )) by setting the probabilities to 0 whenever
+a set A ∈ B(RD ) has no intersection with X or Nx , respectively. For instance, that means for
+x̃ ∈ Nx that
+
+   P[x + En ∈ (x̃, x̃ + dx̃)] =P[x + En ∈ (x̃, x̃ + dx̃) ∩ Nx ] = PX̃|X=x [(x̃, x̃ + dx̃) ∩ Nx ]   (26)
+
+where (x̃, x̃ + dx̃) denotes an infinitesimal volume element around x̃.
+    The mapping (x, εn ) 7→ x + εn is B(RD ) × B(RD )−measurable, and thus X̃ = X + En is a
+random variable on (RD , B(RD )) and has the pushforward of P(X,En ) with regard to the mapping
+
+                                                     24
+

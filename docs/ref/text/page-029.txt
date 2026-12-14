@@ -1,0 +1,76 @@
+D ENSITY ESTIMATION ON LOW- DIMENSIONAL MANIFOLDS : AN INFLATION - DEFLATION APPROACH
+
+
+
+
+Manifold      πu (u) ∝                                                                                  Parameters
+              P4
+S2                   exp(6 cos(u1 − µi )) · exp(6 cos(2(u2 − mi )))                                     table 6
+              Pi=1
+                 2                                                     1
+                 i=1 exp(6 cos(u1 − µi )) · exp(6 cos(2(u2 − mi ))) + 2π · 2 exp(50 cos(2(u2 − m3 )))   table 7
+              P3
+T2               i=1 exp(2 cos(u1 − µi )) · exp(2 cos(u2 − mi ))                                        table 8
+               1
+              2π exp(2 cos(u1 + u2 − 1.94))
+              2 exp − u21 2π
+                          1
+H2
+              1
+              2 exp(6 cos(u2 − u1 − π))
+               1
+thin spiral   0.3 exp(0.3z)
+              P3
+swiss roll       i=1 exp(κ cos(2πu1 − µi )) · exp(κ cos(2πu2 − µi ))                                    table 9
+               1
+              2π · 2π exp(κ cos(2π(u2 − u1 )))
+
+(HS)2
+              P3
+                 i=1 exp(κ cos(u1 − µi )) · exp(κ cos(u2 − µi ))
+              1
+              2 exp(0.3|u1 |) exp(κ cos(u2 − u1 − π))
+              P4
+SO(2)            i=1 exp(6 cos(u1 − µi )) · exp(6 cos(u2 − mi ))                                        table 10
+
+                                           Table 5: Latent densities.
+
+
+
+
+                                                    i    µi    mi
+                                                         π      π
+                                                    1     2     4
+                                                          π    3π
+                                                    2     2     4
+                                                         3π     π
+                                                    3     2     4
+                                                         3π    3π
+                                                    4     2     3
+
+                             Table 6: Mixture parameters of von Mises on S2 .
+
+
+
+
+                                                    i    µi    mi
+                                                                π
+                                                    1    0      2
+                                                               3π
+                                                    2    π      2
+
+                             Table 7: Mixture parameters of von Mises on S2 .
+
+
+
+
+                                                i        µi     mi
+                                                1       0.21   2.85
+                                                2       1.89   6.18
+                                                3       3.77   1.56
+
+                            Table 8: Mixture parameters of von Mises on T2 .
+
+
+                                                          29
+

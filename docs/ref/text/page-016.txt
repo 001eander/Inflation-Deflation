@@ -1,0 +1,65 @@
+                                                      H ORVAT AND P FISTER
+
+
+
+
+and IID models approach each other, as predicted.
+     Interestingly, the onset for the increase in the KS value for the NID noise is roughly 3 which
+is the radius of the circle. For increasing σ 2 , X̃ resembles more and more a double cone which is
+not diffeomorphic to R2 and thus the NF used to train the inflated distribution may not be able to
+capture the density close to the circle’s center correctly. Also, the Q−normal reachability is more
+and more violated with an increasing σ 2 .
+
+5.2 Densities on surfaces
+We show that we can learn different distributions on different manifolds, see table 2 for an overview
+of those manifolds and their characteristics.
+
+ Manifold         feature               U                            f (u)                                 det Gf (x)
+                                                                                 
+                                                               cos(z1 ) sin(z2 )
+     S2           closed         [0, 2π] × [0, π]              sin(z1 ) sin(z2 )                           sin(z2 )
+                                                                    cos(z2 )
+                                                                                      
+                                                           (1 + 0.6 cos(z2 )) cos(z1 )
+    T2            closed         [0, 2π] × [0, 2π]       (1 + 0.6 cos(z2 )) sin(z1 )               0.6(1 + 0.6 cos(z2 ))
+                                                                  0.6 sin(z2 )
+                                                                                 
+                                                               sinh(z1 ) cos(z2 )
+    H2         diffeom. to R2   [0, +∞) × [0, 2π]             sinh(z1 ) sin(z2 )           (sinh2 (z1 ) + cosh2 (z1 )) sinh2 (z1 )
+                                                                    cosh(z1 )
+                                                                               √                               √
+                                                               √ − cos(3π z)
+                                                                  
+                                                                                                           1+(3π z)2
+ thin spiral       open             (0, +∞)                 3π z              √                                √
+                                                                      sin(3π z)                             (3π z)2
+                                                                                      
+                                                          (α + 3πz2 ) cos(α + 3πz2 )
+ swiss roll        open           (0, 1) × (0, 1)                    21z1                       (63π)2 (1 + (0.5 + 2z2 )2 )
+                                                          (α + 3πz2 ) sin(α + 3πz2 )
+                                                                                   
+                                                             − cosh(|z1 |) cos(z2 )
+   (HS)2          chart 1       (−∞, 0] × [0, 2π)           − cosh(|z1 |) sin(z2 )       (sinh2 (|z1 |) + cosh2 (|z1 |)) cosh2 (|z1 |)
+                                                                  sinh(|z1 |)     
+                                                              cos(z2 ) cos(z1 + π)
+                  chart 2        [0, π2 ] × [0, 2π)         sin(z2 ) cos(z1 + π)                        cos(z1 + π)
+                                                                  sin(z1 + π)
+
+                                  Table 2: Characteristics of various manifolds.
+
+    In Figure 5, we show different target densities in data and latent space (columns A and B),
+along with the learned latent distributions using our method (as described in point 4. of the standard
+procedure) with the normal inflation-deflation method NID (column C). We take the model with σ 2
+corresponding to the best KS value. In the last column D, we show how the KS-statistics depends
+on σ 2 using IID, NID, and the FOM baseline. We refer to Appendix B.2, B.2.1 and B.3.1 for the
+training details, exact latent densities and additional figures showing the learned latent densities
+using IID and FOM.
+    Remarkable, our method performs well on a wide range of manifolds and different target dis-
+tributions. Whether the manifold is closed (A 1-2, 3-4), open (A 5-6, 7-9), or consists of multi-
+ple charts (A 10-11), whether the latent variables are idependent (B 1,3,6,8,10) or dependent (B
+2,4,5,9,11), whether the distribution is supported on points for which the Gram determinant is 0
+(A 1-2) or on points for which the Gram determinant is arbitrarily large (A 7), the induced latent
+density (and therefore the data-density p∗ (x)) is approximated well. This is not only reflected in the
+
+                                                                 16
+

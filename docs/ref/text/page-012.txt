@@ -1,0 +1,59 @@
+                                               H ORVAT AND P FISTER
+
+
+
+
+   train a standard NF directly on the latent space for the remaining experiments (thus avoiding
+   potential degeneracy problems altogether). 5
+
+Remark 9 For our qualitative evaluation using the KS-statistics, we rely on being able to relate the
+density in the data-space p∗ (x) with the latent distribution πu (u) via the Gram determinant of the
+manifold generating mapping f . If f consists of singularities, the KS-statistics is still well-defined if
+these singularities have 0 measure (as it is the case for e.g. spheres or tori). However, note that our
+method does not rely on a specific embedding and thus avoids degeneracy problems during training.
+The IID model does not even need any explicit knowledge of the manifold except its dimensionality
+for the right scaling factor. We validate the generality of our method by learning a manifold which
+cannot be described by a single chart covering all the points up to a set of measure 0. For that, we
+glue a half sphere with the positive part of a hyperboloid (compactly denoted as (HS)2 ), see table
+2.
+
+5.1 Proof of concept: S1
+We start with a circle of radius 3, a 1−dimensional manifold embedded in R2 , see table 1 .
+
+                                feature         U               f (u)      det Gf (x)
+                                                                   
+                                                             cos(u)
+                                closed      [− π2 , π2 ]   3                     3
+                                                             sin(u)
+
+
+                                          Table 1: Characteristics of S1 .
+
+    We let πu (u) ∝ exp(8 cos(u)) be a von Mises distribution.
+
+Inflation and Deflation: We inflate X using 3 types of noise: Gaussian in the normal space
+(NID), Gaussian in the full ambient space (IID), and χ2 -noise in the normal space as described in
+example 1(b) with scale parameter 3. Technically, Gaussian noise violates the Q−normal reacha-
+bility assumption. However, if σ 2 is small and the scale parameter for the von Mises distribution
+is large enough, this is practically fulfilled. Given an estimator for qn (x̃), we√use equation (10)
+to calculate p∗ (x). For the IID √
+                                 and NID methods,
+                                             √        we have that qn (x|x) = 1/ 2πσ 2 and for the
+          2
+normal χ −noise is qn (x|x) = 3e     −3/2          3
+                                           /( 8Γ( 2 )).
+
+5.1.1 F ULL G AUSSIAN VS . N ORMAL SPACE NOISE
+In Figure 3, we show the results for σ 2 = 0.01 and σ 2 = 1. In the respective plot, the first row
+shows training samples from the inflated distributions qσ (x̃) (left), and qn (x̃) (middle), respectively.
+We color code a sample x̃ = x + ε according to p∗ (x) to illustrate the impact of noise on the inflated
+density. Note that the FOM model (top right) does not need any inflation and therefore is trained on
+samples from p∗ (x) only. In the respective plot, the second row shows the learned density for the
+different models and compares it to the ground truth von Mises distribution πu (u) depicted in black.
+As we can see, for σ 2 = 0.01 all models perform very well, although the FOM model slightly fails
+ 5. For the case where the latent density is 1, we use a Gaussian-Kernel density estimator to estimate the latent density.
+    Othewise, we use BNAF.
+
+
+                                                            12
+

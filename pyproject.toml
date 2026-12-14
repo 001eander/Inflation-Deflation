@@ -1,0 +1,39 @@
+[project]
+name = "inflation-deflation"
+version = "0.1.0"
+authors = [
+    { name = "Tang Tao (tt)", email = "2024111155@stu.sufe.edu.cn" }
+]
+# 代码里的 np.int / np.float 在 numpy 1.24 被移除，因此 numpy<1.24，
+# 而 numpy 1.23.x 没有 Python 3.12 的 wheel，所以限定 3.11。
+requires-python = ">=3.11,<3.12"
+dependencies = [
+    "matplotlib",
+    "numpy<1.24",
+    "pandas",
+    "requests",
+    "scikit-learn",
+    "scipy",
+    "torch==2.6.0",
+    "tqdm",
+]
+
+[tool.uv.sources]
+torch = [
+    { index = "pytorch-cu118", marker = "sys_platform == 'linux' or sys_platform == 'win32'" },
+]
+
+[[tool.uv.index]]
+url = "https://pypi.tuna.tsinghua.edu.cn/simple"
+default = true
+
+[[tool.uv.index]]
+name = "pytorch-cu118"
+url = "https://download.pytorch.org/whl/cu118"
+explicit = true
+
+[dependency-groups]
+dev = [
+    "pre-commit>=4.7.0",
+    "ruff>=0.17.7",
+]
