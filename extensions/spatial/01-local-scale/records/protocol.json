@@ -1,0 +1,57 @@
+{
+  "mode": "formal",
+  "steps": 49999,
+  "grid": 500,
+  "checkpoint_every": 1000,
+  "dataset": "sphere",
+  "distribution": "correlated",
+  "model": {
+    "data_dim": 3,
+    "n_hidden": 6,
+    "hidden_dim": 210
+  },
+  "optim": {
+    "lr": 0.1,
+    "lr_decay": 0.5,
+    "lr_patience": 2000
+  },
+  "batch_size": 200,
+  "variance": 0.001,
+  "eval_batch": 256,
+  "upstream": "f2158f86f798e49c88808a0043b069169e266661",
+  "code_sha256": "dab76ef638008b763bebc2a2007c56e13e7d1cfa1b83b4e7b434e1dbef7c9128",
+  "python": "3.11.15",
+  "numpy": "1.23.5",
+  "torch": "2.6.0+cu118",
+  "device": "cuda:0",
+  "hardware": "NVIDIA GeForce RTX 4090",
+  "threads": 4,
+  "selection": "final",
+  "grid_type": "midpoint",
+  "scheduler": "fixed:plateau,others:replay_fixed",
+  "experiment": "spatial",
+  "strategy_sha256": {
+    "scale.py": "fcb9a9f9216d4654d15c0c5d5883dd3b7f17203c8bfe588b26f8893b87f66587",
+    "train_spatial.py": "83eeb09792f8e973acd651ea90e32a3c7ad0aff43f4f6520f4ffdc798e4c014d",
+    "spatial_eval.py": "e0bacfd621b306fc00e3f669bfb80530fce9a5c4c8cad903115a4f46da150e68"
+  },
+  "scipy": "1.13.1",
+  "cuda_runtime": "11.8",
+  "groups": [
+    "fixed",
+    "sparse2",
+    "dense2",
+    "mix2",
+    "sparse4",
+    "dense4",
+    "mix4"
+  ],
+  "seeds": [
+    3,
+    4,
+    5
+  ],
+  "mix_offset": 430000,
+  "probe_offset": 440000,
+  "protocol_id": "e6fa1f67d0d39100"
+}
