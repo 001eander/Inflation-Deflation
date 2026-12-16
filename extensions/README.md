@@ -2,7 +2,7 @@
 
 [项目首页](../README.zh.md) · [原论文](https://jmlr.org/papers/v24/21-0235.html) · [球面复现基线 PR #6](https://github.com/001eander/Inflation-Deflation/pull/6)
 
-我们在同一个球面密度估计任务上，分别考察**什么时候加、在哪里加、沿什么方向加**。目前收录三份初步报告、66 次正式训练的评估结果和 22 张图。
+我们在同一个球面密度估计任务上，分别考察**什么时候加、在哪里加、沿什么方向加**。目前收录三份训练报告和一份几何实验报告，共 66 次正式训练、800 万次方向分歧检查和 25 张图。
 
 ## 实验导航
 
@@ -11,6 +11,7 @@
 | [时间](time/) | 先加大噪声再逐步减小，能学得更准吗？ | 初步报告 · 9 次 | [固定、递减与打乱](time/01-noise-schedule/) | [训练记录](time/01-noise-schedule/records/) · [结果表](time/01-noise-schedule/results/) · [图表](time/01-noise-schedule/figures/) |
 | [空间](spatial/) | 同样的平均方差，应该分给稀疏处还是密集处？ | 初步报告 · 12 次 | [按局部疏密分配强度](spatial/01-local-scale/) | [训练记录](spatial/01-local-scale/records/) · [结果表](spatial/01-local-scale/results/) · [图表](spatial/01-local-scale/figures/) |
 | [方向](direction/) | 总量相同时，沿什么方向加噪？不知道垂线时怎么办？ | 初步报告 · 45 次 | [方向对照与局部 PCA](direction/01-noise-direction/) | [训练记录](direction/01-noise-direction/records/) · [结果表](direction/01-noise-direction/results/) · [图表](direction/01-noise-direction/figures/) |
+| [方向 · 实验五](direction/02-normal-disagreement/) | 两次估出的垂线差得远，能提示哪里会出错吗？ | 几何检查 · 800 万次 | [局部 PCA 方向分歧](direction/02-normal-disagreement/) | [实验记录](direction/02-normal-disagreement/records/) · [结果表](direction/02-normal-disagreement/results/) · [图表](direction/02-normal-disagreement/figures/) |
 
 ### 时间维度
 
@@ -30,9 +31,15 @@
 
 [![方向实验中点网格三联图](direction/01-noise-direction/figures/direction_panel_midpoint.png)](direction/01-noise-direction/)
 
+### 方向维度 · 实验五
+
+把 8 个邻居和 20 个邻居估出的垂线作比较，夹角超过 20° 就标记。在 600 万次留出测试中，分歧法找到了 **99.20%** 的严重错误，标记数量相同时，距离法找到 96.10%。标记后改用 8 个邻居，平均角误差仍高于始终用 8 个邻居。这里衡量的是垂线估计误差，未训练新模型。[查看 500 点组与四档对照](direction/02-normal-disagreement/)
+
+[![实验五的方向分歧与等量距离筛查](direction/02-normal-disagreement/figures/detection.png)](direction/02-normal-disagreement/)
+
 ## 如何比较
 
-三个维度都用 sphere / correlated、BNAF、随机种子 3、4、5，每个模型更新 49,999 次，在 500 × 500 中点网格上评估末步模型。
+三份训练报告都用 sphere / correlated、BNAF、随机种子 3、4、5，每个模型更新 49,999 次，在 500 × 500 中点网格上评估末步模型。实验五另抽 800 份参考库，200 份选阈值，600 份测试，单独报告角度和错误次数。
 
 **KS 和 L1 都越小越好。** KS 看各个区域里累计概率相差最多有多少，L1 把每一格概率的绝对误差加起来。例如，同一区域里一格多估 0.01、另一格少估 0.01，计算该区域总概率时两项抵消，计算 L1 时仍合计为 0.02。
 

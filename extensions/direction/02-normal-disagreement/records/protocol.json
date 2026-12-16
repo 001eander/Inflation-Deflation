@@ -1,0 +1,41 @@
+{
+  "experiment": "D05",
+  "population": "unit sphere, correlated, clean, simulator used by D01",
+  "sizes": [
+    250,
+    500,
+    1000,
+    2000
+  ],
+  "banks_per_size": 200,
+  "calibration_banks_per_size": 50,
+  "queries_per_bank": 10000,
+  "query_batch": 200,
+  "seed_formula": "i = zero-based size index * 200 + zero-based bank index; ref=5100000+i, query=6100000+i. Draw independent banks. Pair all methods within each bank.",
+  "reference_seed_offset": 5100000,
+  "query_seed_offset": 6100000,
+  "thresholds_deg": [
+    10,
+    20,
+    30,
+    40,
+    50
+  ],
+  "baseline_deg": 30,
+  "severe_deg": 45,
+  "rule": "flag when acute angle between k=8 and k=20 strictly exceeds threshold; switch flagged from 20 to 8. Only use ground truth to evaluate.",
+  "threshold_selection": "Largest angle with pooled calibration recall >= 0.99 among all four sizes, otherwise use 10. Freeze before generating test observations. Also report the prespecified 30 degree baseline. Test threshold sweep is descriptive only.",
+  "target_recall": 0.99,
+  "distance_control": "Same number of flags within each bank as the corresponding angle test. Select largest Euclidean distances to the twentieth neighbor, tie by index ascending. Switch flagged estimates to k=8.",
+  "controls": [
+    "k8",
+    "k12",
+    "k20",
+    "adaptive"
+  ],
+  "adaptive_rule": "median leave-one-out r12, then pick 20 if d20<=r, else 12 if d12<=r, else 8",
+  "unit": "one (bank, query) pair, reused across all methods; infer at the bank level",
+  "uncertainty": "paired bank resampling stratified by library size, 2000 draws, seed 7100000; report detection failures for banks without severe events separately",
+  "backend": "CPU only, no training, no KS",
+  "workers": 4
+}
