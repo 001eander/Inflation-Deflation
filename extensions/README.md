@@ -27,6 +27,8 @@
 
 ### 方向维度
 
+[五项实验的研究主线与创新点](direction/research-summary.md)汇总方向实验的研究问题、验证过程和适合写入期末报告的发现，附关键图表与数据出处。
+
 固定总噪声量后，沿球面垂线加噪的平均 KS 为 **0.004661**，向各个方向等强度加噪为 0.021914。用 500 个参考点估计垂线时，第二轮取 20 个邻居出现了异常峰。取 12 个邻居后，这一轮的 KS 从 0.103653 降到 0.005251。
 
 [![方向实验中点网格三联图](direction/01-noise-direction/figures/direction_panel_midpoint.png)](direction/01-noise-direction/)
