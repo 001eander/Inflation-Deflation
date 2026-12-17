@@ -1,0 +1,29 @@
+# 本地虚拟环境、运行缓存与临时文件
+.venv/
+__pycache__/
+.ipynb_checkpoints/
+*.py[cod]
+.mpl/
+.cache/
+.DS_Store
+Thumbs.db
+*.tmp
+*.log
+
+# 私有配置与密钥
+.env
+.env.*
+*.pem
+*.key
+
+# 模型权重、原始数据包与本地备份
+*.pt
+*.pth
+*.ckpt
+*.safetensors
+*.zip
+*.tar.gz
+*.npz
+*.npy
+checkpoints/
+backups/

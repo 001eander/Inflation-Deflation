@@ -22,6 +22,8 @@ The inflation-deflation method ties in with the [Manifold Flow](https://github.c
 
 ### Experiments
 
+**Course project** · [Noise experiments on the correlated sphere](extensions/README.md) compare how the timing, local scale and direction of noise affect density estimation across 66 training runs. The reports are in Chinese.
+
 We have shown that our method performes well on a wide range of manifolds:
 
 manifold | data dimension | manifold dimension | argument to `--dataset` | argument to `--latent_distribution` 
