@@ -40,6 +40,8 @@ inflation-deflation 方法与 [Manifold Flow](https://github.com/johannbrehmer/m
 
 如果要把模型用于自己的数据，需要新建一个 simulator（参考 [datasets](datasets)），并把它加入 [datasets/__init__.py](datasets/__init__.py)。MNIST 实验使用 [Manifold Flow](https://github.com/johannbrehmer/manifold-flow) 的原始实现，必要的补充见 [MNIST](MNIST)。复现论文图所需的代码见 [plotting](plotting)。
 
+**图像拓展实验** · [CIFAR-10 与 SVHN 单类异常检测](extensions/image-ood/README.md)汇总 96 次训练，比较加噪强度、目标类拟合与 M-flow 的检测表现。[阅读图文报告](extensions/image-ood/image-ood.pdf)
+
 ### 训练、评估与绘图
 
 sphere 实验的配置见 [configs](configs)。在集群上训练的脚本见 [cluster](cluster)。其他流形的实验可以按相同方式调整。
