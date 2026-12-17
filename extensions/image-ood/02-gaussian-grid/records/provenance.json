@@ -1,0 +1,36 @@
+{
+  "base_commit": "4ec246f907d3b948e8b78a1733f521f99a92cafe",
+  "package": "ks1-image-pilot.zip",
+  "package_sha256": "5e2167c1997f25f00a27ba59d410daec241d15546b3a2cfedcc3caaca22023c8",
+  "packaged_files": {
+    "experiments/image_data.py": "a3c910c08208c25c2a73ceb432db883d3c6f79630af2ae241b28c93587c3faa6",
+    "experiments/image_flow.py": "d0949cb5401a11a0de31b7b4489367e9cb4e530347199512cbc20af16abe0f29",
+    "experiments/train_image_ood.py": "806810010eeb28d8ee7d3ff477b822631c8cd4de4be5fd0d3d7f0a3e7084d6ef",
+    "experiments/image_pilot.json": "7e38bfa1f26f0f49934e3998bbbf01b89945b7346023f5f28e828556254ac772"
+  },
+  "local_support_files": {
+    "gemini_grid125.sh": "5f1fe5457a479afff176e2bfa113ec9be06a3fbb95c4d0478fc270b096a91729",
+    "analyze_grid125.py": "8e557c4de8dc99cea94ca286b3e375b0b451c7968255b787e03b3841f0689c08",
+    "seed_stability.py": "0aa052bf2e2aa5bfd3f8bae929f80df9f7c71f008be478fd86d85841fcb8eb38",
+    "analyze_image_ood.py": "b4153dc55663744a65684b7b1ef7fdce2b1eb1fe0090e78dca990f9e897d12e5"
+  },
+  "common_config": {
+    "id_class": 1,
+    "noise": "gaussian",
+    "epochs": 20,
+    "train": true,
+    "split_seed": 1224,
+    "validation_fraction": 0.1,
+    "batch_size": 100,
+    "learning_rate": 0.0003,
+    "weight_decay": 1e-06,
+    "width": 48,
+    "blocks_per_scale": 4,
+    "torch": "2.6.0+cu124",
+    "numpy": "1.23.5",
+    "cuda": "12.4",
+    "gpu": "NVIDIA A800 80GB PCIe",
+    "python": "3.11.14 (main, Feb 12 2026, 00:42:50) [Clang 21.1.4 ]",
+    "normalization": "(raw + train_noise - 127.5) / 64"
+  }
+}
