@@ -336,7 +336,7 @@ class FlowTrainingTest(unittest.TestCase):
                 inflation="nid",
                 sig2=1e-3,
             )
-        self.assertIn("not implemented", str(raised.exception))
+        self.assertIn("tangent_basis", str(raised.exception))
         with self.assertRaises(FlowError):
             train_flow(
                 train_data,
@@ -554,6 +554,10 @@ class FlowEvaluationAndCheckpointTest(unittest.TestCase):
         self.assertEqual(
             default_flow_id("cifar-10", 128, 2),
             "flow_A_cifar10_D128_seed2",
+        )
+        self.assertEqual(
+            default_flow_id("mnist", 32, 0, inflation="nid", sig2=1e-2),
+            "flow_D_mnist_D32_seed0_nid_sig2_0.01",
         )
         with self.assertRaises(FlowError):
             default_flow_id("mnist", 32, 0, inflation="nid")

@@ -48,6 +48,9 @@ from .updates import (
     empirical_mean_squared_perturbation,
     expected_mean_squared_perturbation,
     isotropic_inflation,
+    matched_energy_variance,
+    normal_inflation,
+    tangent_project,
 )
 
 FLOW_CHECKPOINT_FILENAME = "checkpoint_best.pt"
@@ -239,6 +242,260 @@ def inflate_iid_latents(
     return np.ascontiguousarray(inflated, dtype=np.float32)
 
 
+MATCH_MODES: tuple[str, ...] = ("matched_energy", "matched_variance")
+_MATCH_MODE_ALIASES = {
+    "matched_energy": "matched_energy",
+    "matched-energy": "matched_energy",
+    "matched_variance": "matched_variance",
+    "matched-variance": "matched_variance",
+    "matched_var": "matched_variance",
+}
+
+
+def normalize_match_mode(match_mode: Any | None) -> str:
+    """Normalize unmatched CLI/API spellings to a canonical NID match mode."""
+    if match_mode is None:
+        return "matched_energy"
+    token = str(match_mode).strip().lower()
+    if token not in _MATCH_MODE_ALIASES:
+        raise FlowError(
+            f"unknown match_mode={match_mode!r}; expected one of {MATCH_MODES}"
+        )
+    return _MATCH_MODE_ALIASES[token]
+
+
+def resolve_nid_variance(
+    sig2_ref: float,
+    dim: int,
+    d_used: int,
+    match_mode: str | None = "matched_energy",
+) -> float:
+    """Resolve the NID directional variance from a reference IID variance.
+
+    ``matched_energy`` sets ``sigma2_nid = D * sigma2_ref / (D - d_used)`` so
+    the expected squared perturbation matches IID inflation; ``matched_variance``
+    keeps ``sigma2_nid = sigma2_ref``.  Both require ``0 <= d_used < D``.
+    """
+    reference = _finite_float(sig2_ref, "sig2_ref", minimum=0.0)
+    if isinstance(dim, bool) or int(dim) < 2:
+        raise FlowError(f"dim must be an integer >= 2, got {dim!r}")
+    dimension = int(dim)
+    if isinstance(d_used, bool) or not isinstance(d_used, (int, np.integer)):
+        raise FlowError(f"d_used must be an integer, got {d_used!r}")
+    intrinsic = int(d_used)
+    if intrinsic < 0 or intrinsic >= dimension:
+        raise FlowError(
+            f"NID variance matching requires 0 <= d_used < D, got "
+            f"D={dimension}, d_used={intrinsic}"
+        )
+    mode = normalize_match_mode(match_mode)
+    if mode == "matched_energy":
+        try:
+            return matched_energy_variance(reference, dimension, intrinsic)
+        except ValueError as exc:
+            raise FlowError(str(exc)) from exc
+    return float(reference)
+
+
+def _validate_tangent_basis(
+    tangent_basis: Any,
+    *,
+    n_samples: int,
+    dim: int,
+    context: str,
+) -> np.ndarray:
+    """Validate per-sample (N, D, r) or shared (D, r) orthonormal-format basis."""
+    try:
+        array = np.asarray(tangent_basis, dtype=np.float64)
+    except Exception as exc:
+        raise FlowError(f"invalid tangent_basis in {context}: {exc}") from exc
+    if array.ndim == 2:
+        if array.shape[0] != int(dim):
+            raise FlowError(
+                f"tangent_basis shape {array.shape} does not match ambient D={dim} "
+                f"({context})"
+            )
+        array = np.broadcast_to(
+            array[None, :, :], (int(n_samples), int(dim), array.shape[1])
+        )
+    elif array.ndim == 3:
+        if array.shape[0] != int(n_samples) or array.shape[1] != int(dim):
+            raise FlowError(
+                f"tangent_basis shape {array.shape} does not match "
+                f"({n_samples}, {dim}, r) ({context})"
+            )
+    else:
+        raise FlowError(
+            f"tangent_basis must be 2-D or 3-D with shape (N, D, r), got "
+            f"{array.shape} ({context})"
+        )
+    tangent_dim = int(array.shape[2])
+    if tangent_dim < 1 or tangent_dim >= int(dim):
+        raise FlowError(
+            f"NID requires a non-zero normal space with 1 <= tangent_dim < D, got "
+            f"tangent_dim={tangent_dim}, D={dim} ({context})"
+        )
+    if not np.all(np.isfinite(array)):
+        raise FlowError(f"non-finite tangent_basis values ({context})")
+    return np.ascontiguousarray(array, dtype=np.float64)
+
+
+def describe_nid_geometry(reference: Any) -> dict[str, Any]:
+    """Summarize a validated geometry reference for NID training and sampling."""
+    diagnostics = getattr(reference, "diagnostics", {}) or {}
+    geometry_doc = diagnostics.get("geometry")
+    if not isinstance(geometry_doc, dict):
+        geometry_doc = {}
+    manifest = diagnostics.get("manifest")
+    if not isinstance(manifest, dict):
+        manifest = {}
+    config_doc = diagnostics.get("config")
+    config_inner: dict[str, Any] = {}
+    if isinstance(config_doc, dict) and isinstance(config_doc.get("config"), dict):
+        config_inner = config_doc["config"]
+    ambient_dim = int(
+        getattr(reference, "ambient_dim", geometry_doc.get("latent_dim", 0))
+    )
+    tangent_dim = int(
+        getattr(reference, "tangent_dim", geometry_doc.get("tangent_dim", 0))
+    )
+    d_est_raw = geometry_doc.get("d_est", manifest.get("d_est"))
+    d_est_value = None if d_est_raw is None else float(d_est_raw)
+    rounding_rule = str(
+        geometry_doc.get(
+            "rounding_rule",
+            config_inner.get("rounding_rule", manifest.get("rounding_rule", "")),
+        )
+        or ""
+    )
+    d_used_raw = geometry_doc.get("d_used", manifest.get("d_used"))
+    if d_used_raw is None:
+        if d_est_value is not None and rounding_rule in ("round", "floor", "ceil"):
+            if rounding_rule == "round":
+                d_used = int(np.floor(d_est_value + 0.5))
+            elif rounding_rule == "floor":
+                d_used = int(np.floor(d_est_value))
+            else:
+                d_used = int(np.ceil(d_est_value))
+        else:
+            d_used = tangent_dim
+    else:
+        d_used = int(d_used_raw)
+    d_est = float(d_used) if d_est_value is None else d_est_value
+    not_evaluable = bool(getattr(reference, "not_evaluable", False))
+    status = (
+        "not_evaluable" if not_evaluable else str(getattr(reference, "status", "ok"))
+    )
+    reason = str(getattr(reference, "reason", "") or "")
+    raw_k_values = [
+        int(value) for value in list(getattr(reference, "k_values", ()) or ())
+    ]
+    required_neighbors = min(raw_k_values) if raw_k_values else 0
+    bank = getattr(reference, "bank", None)
+    bank_ready = bank is not None and (
+        required_neighbors <= 0 or len(bank) >= required_neighbors
+    )
+    evaluable = bool(
+        getattr(reference, "evaluable", False)
+        and 1 <= tangent_dim < ambient_dim
+        and 0 <= d_used < ambient_dim
+        and d_used == tangent_dim
+        and bank_ready
+    )
+    if not evaluable:
+        if not reason:
+            if d_used >= ambient_dim or tangent_dim >= ambient_dim:
+                reason = "d_used_ge_D_no_normal_space"
+            elif bank is not None and not bank_ready:
+                reason = "insufficient_neighbors"
+            else:
+                reason = "no_normal_space"
+        elif (
+            (d_used >= ambient_dim or tangent_dim >= ambient_dim)
+            and "norm" not in reason.lower()
+            and "d_used" not in reason.lower()
+        ):
+            reason = f"{reason} (d_used_ge_D_no_normal_space)"
+    relative_codim_raw = geometry_doc.get(
+        "relative_codimension",
+        geometry_doc.get("relative_codim", manifest.get("relative_codim")),
+    )
+    if relative_codim_raw is None:
+        relative_codim = (
+            float(ambient_dim - d_used) / float(ambient_dim) if ambient_dim > 0 else 0.0
+        )
+    else:
+        relative_codim = float(relative_codim_raw)
+    relative_codim_est = geometry_doc.get(
+        "relative_codimension_est", manifest.get("relative_codimension_est")
+    )
+    k_values = list(raw_k_values)
+    return {
+        "geometry_id": str(getattr(reference, "geometry_id", "")),
+        "geometry_dir": str(getattr(reference, "geometry_dir", "")),
+        "geometry_status": status,
+        "geometry_reason": reason,
+        "geometry_not_evaluable": not evaluable,
+        "geometry_comparison_evaluable": evaluable,
+        "ambient_dim": ambient_dim,
+        "tangent_dim": tangent_dim,
+        "normal_dim": max(ambient_dim - d_used, 0),
+        "d_est": d_est,
+        "d_used": int(d_used),
+        "rounding_rule": rounding_rule or None,
+        "relative_codim": float(relative_codim),
+        "relative_codimension": float(relative_codim),
+        "relative_codim_est": (
+            None if relative_codim_est is None else float(relative_codim_est)
+        ),
+        "reference_k": int(getattr(reference, "reference_k", 0)),
+        "k_values": k_values,
+        "relative_tolerance": float(getattr(reference, "relative_tolerance", 0.0)),
+    }
+
+
+def inflate_nid_latents(
+    latents: Any,
+    tangent_basis: Any,
+    *,
+    sig2: float,
+    noise_seed: int,
+    context: str = "nid inflation",
+) -> np.ndarray:
+    """Return ``latents + sqrt(sig2) * P_N(z) * epsilon`` deterministically.
+
+    ``tangent_basis`` holds the local tangent space in orthonormal columns,
+    either per sample ``(N, D, r)`` or shared ``(D, r)``.  Noise is drawn from
+    the same deterministic CPU Gaussian stream as IID inflation and projected
+    onto the normal space at each clean point; the shared normal component is
+    zero at reliability boundaries.  The output is ``float32`` and finite.
+    """
+    variance = _finite_float(sig2, "sig2", minimum=0.0)
+    array = _validate_latent_batch(latents, None, role="latents", context=context)
+    basis = _validate_tangent_basis(
+        tangent_basis,
+        n_samples=len(array),
+        dim=array.shape[1],
+        context=context,
+    )
+    noise = make_iid_noise(len(array), array.shape[1], noise_seed=noise_seed)
+    inflated = np.asarray(
+        normal_inflation(
+            array.astype(np.float64),
+            noise.astype(np.float64),
+            basis,
+            variance,
+        ),
+        dtype=np.float64,
+    )
+    if not np.all(np.isfinite(inflated)):
+        raise FlowError(f"non-finite inflated latents in {context}")
+    result = np.ascontiguousarray(inflated.astype(np.float32))
+    if not np.all(np.isfinite(result)):
+        raise FlowError(f"non-finite inflated latents after float32 cast ({context})")
+    return result
+
+
 def default_flow_id(
     dataset: str,
     latent_dim: int,
@@ -252,8 +509,10 @@ def default_flow_id(
 
     Group A (``inflation='none'``) keeps the original ``flow_A_*`` id.
     Positive-variance IID inflation (group B) produces ``flow_B_*_iid_sig2_*``.
-    Zero-variance IID maps to the group-A id so ``sigma2=0`` reuses A.
-    ``variance`` is an optional alias for ``sig2``.
+    Positive-variance NID inflation (group D) produces ``flow_D_*_nid_sig2_*``
+    using the actual directional variance so one flow is trained per actual
+    variance.  Zero variance for either inflation maps to the group-A id so
+    ``sigma2=0`` reuses A.  ``variance`` is an optional alias for ``sig2``.
     """
     if sig2 is not None and variance is not None and float(sig2) != float(variance):
         raise FlowError(f"conflicting sig2={sig2!r} and variance={variance!r}")
@@ -267,7 +526,7 @@ def default_flow_id(
             if value != 0.0:
                 raise FlowError(
                     "inflation='none' requires sig2=0 or None; use "
-                    "inflation='iid' for positive variance"
+                    "inflation='iid' or 'nid' for positive variance"
                 )
         return f"flow_A_{dataset_token}_D{int(latent_dim)}_seed{int(seed)}"
     if key == "iid":
@@ -280,9 +539,21 @@ def default_flow_id(
             f"flow_B_{dataset_token}_D{int(latent_dim)}_seed{int(seed)}"
             f"_iid_sig2_{format_float(value)}"
         )
+    if key in ("nid", "normal"):
+        if sig2 is None:
+            raise FlowError(
+                "inflation='nid' requires a positive sig2 (actual directional variance)"
+            )
+        value = _finite_float(sig2, "sig2", minimum=0.0)
+        if value == 0.0:
+            return f"flow_A_{dataset_token}_D{int(latent_dim)}_seed{int(seed)}"
+        return (
+            f"flow_D_{dataset_token}_D{int(latent_dim)}_seed{int(seed)}"
+            f"_nid_sig2_{format_float(value)}"
+        )
     raise FlowError(
-        f"inflation={inflation!r} is not implemented in this ticket; "
-        "only inflation='none' (A) and 'iid' (B) are supported"
+        f"unsupported inflation={inflation!r}; "
+        "only inflation='none' (A), 'iid' (B) and 'nid' (D) are supported"
     )
 
 
@@ -430,21 +701,46 @@ def train_flow(
     noise_seed: int | None = None,
     flow_id: str | None = None,
     metadata: dict[str, Any] | None = None,
+    match_mode: str | None = None,
+    intrinsic_dim: int | None = None,
+    d_used: int | None = None,
+    train_ids: Any | None = None,
+    val_ids: Any | None = None,
+    train_tangent_basis: Any | None = None,
+    tangent_basis: Any | None = None,
+    val_tangent_basis: Any | None = None,
+    geometry_id: str | None = None,
 ) -> TrainedFlow:
-    """Train a RealNVP on clean (A) or IID-inflated (B) latent targets.
+    """Train a RealNVP on clean (A), IID-inflated (B) or NID-inflated (D) latents.
 
-    For ``inflation='iid'`` the training target is
-    ``z + sigma_iid * epsilon`` using deterministic CPU Gaussian noise drawn
-    from ``noise_seed``; validation NLL selects the checkpoint on an
-    independently seeded IID-inflated validation set.  Measured noise energy
-    and variance, seeds, target distribution, training config hash and model id
-    are recorded in the returned metadata.
+    For ``inflation='iid'`` the training target is ``z + sigma_iid * epsilon``
+    using deterministic CPU Gaussian noise drawn from ``noise_seed``.  For
+    ``inflation='nid'`` the target is
+    ``z + sqrt(sigma2_nid) * P_N(z) * epsilon`` where ``P_N`` is the local
+    normal projector from ``train_tangent_basis`` and ``sigma2_nid`` is
+    resolved from ``sig2`` (the reference isotropic variance) with
+    ``match_mode`` and ``intrinsic_dim``.  Validation NLL selects the
+    checkpoint on an independently seeded inflated validation set.  Measured
+    noise energy/variance, seeds, target distribution, training config hash
+    and model id are recorded in the returned metadata.
     """
     inflation_name = str(inflation)
-    if inflation_name not in ("none", "iid"):
+    if tangent_basis is not None:
+        if train_tangent_basis is not None:
+            raise FlowError(
+                "provide either train_tangent_basis or tangent_basis, not both"
+            )
+        train_tangent_basis = tangent_basis
+    if d_used is not None:
+        if intrinsic_dim is not None and int(intrinsic_dim) != int(d_used):
+            raise FlowError(
+                f"conflicting intrinsic_dim={intrinsic_dim} and d_used={d_used}"
+            )
+        intrinsic_dim = d_used
+    if inflation_name not in ("none", "iid", "nid"):
         raise FlowError(
-            f"inflation={inflation!r} is not implemented in this ticket; "
-            "only inflation='none' (A) and 'iid' (B) are supported"
+            f"unsupported inflation={inflation!r}; "
+            "only inflation='none' (A), 'iid' (B) and 'nid' (D) are supported"
         )
     epochs = _positive_int(epochs, "epochs")
     batch_size = _positive_int(batch_size, "batch_size")
@@ -472,10 +768,19 @@ def train_flow(
     if sig2 is None and variance is not None:
         sig2 = variance
     sig2_ref = 0.0
+    resolved_match_mode: str | None = None
+    resolved_intrinsic_dim: int | None = None
     if inflation_name == "iid":
         if sig2 is None:
             raise FlowError("inflation='iid' requires a positive sig2")
         sig2_ref = _finite_float(sig2, "sig2", minimum=0.0, strict=True)
+        noise_train_seed = noise_seed_value
+        noise_val_seed = iid_val_noise_seed(noise_seed_value)
+    elif inflation_name == "nid":
+        if sig2 is None:
+            raise FlowError("inflation='nid' requires a positive sig2")
+        sig2_ref = _finite_float(sig2, "sig2", minimum=0.0, strict=True)
+        resolved_match_mode = normalize_match_mode(match_mode)
         noise_train_seed = noise_seed_value
         noise_val_seed = iid_val_noise_seed(noise_seed_value)
     elif sig2 is not None:
@@ -483,7 +788,7 @@ def train_flow(
         if value != 0.0:
             raise FlowError(
                 "inflation='none' requires sig2=0 or None; use inflation='iid' "
-                "for positive variance"
+                "or 'nid' for positive variance"
             )
 
     context = f"train_flow seed={seed}"
@@ -509,6 +814,151 @@ def train_flow(
     val_target_distribution = "normalized_val_latents"
     fit_train = train_target
     fit_val = val_target
+    nid_metadata: dict[str, Any] = {}
+    if inflation_name == "nid":
+        if train_tangent_basis is None or val_tangent_basis is None:
+            raise FlowError(
+                "inflation='nid' requires train_tangent_basis and val_tangent_basis"
+            )
+        train_basis = _validate_tangent_basis(
+            train_tangent_basis,
+            n_samples=len(train_target),
+            dim=inferred_dim,
+            context=f"{context} train_tangent_basis",
+        )
+        val_basis = _validate_tangent_basis(
+            val_tangent_basis,
+            n_samples=len(val_target),
+            dim=inferred_dim,
+            context=f"{context} val_tangent_basis",
+        )
+        basis_dim = int(train_basis.shape[2])
+        if int(val_basis.shape[2]) != basis_dim:
+            raise FlowError(
+                f"train/val tangent basis dimension mismatch in {context}: "
+                f"{basis_dim} vs {int(val_basis.shape[2])}"
+            )
+        if intrinsic_dim is None:
+            resolved_intrinsic_dim = basis_dim
+        else:
+            if isinstance(intrinsic_dim, bool) or not isinstance(
+                intrinsic_dim, (int, np.integer)
+            ):
+                raise FlowError(
+                    f"intrinsic_dim must be an integer, got {intrinsic_dim!r}"
+                )
+            resolved_intrinsic_dim = int(intrinsic_dim)
+            if resolved_intrinsic_dim != basis_dim:
+                raise FlowError(
+                    f"intrinsic_dim={resolved_intrinsic_dim} does not match "
+                    f"tangent basis dimension {basis_dim} ({context})"
+                )
+        if train_ids is not None:
+            resolved_train_ids = np.asarray(train_ids)
+            if resolved_train_ids.shape != (len(train_target),):
+                raise FlowError(
+                    f"train_ids shape {resolved_train_ids.shape} does not match "
+                    f"train_data count {len(train_target)} ({context})"
+                )
+        if val_ids is not None:
+            resolved_val_ids = np.asarray(val_ids)
+            if resolved_val_ids.shape != (len(val_target),):
+                raise FlowError(
+                    f"val_ids shape {resolved_val_ids.shape} does not match "
+                    f"val_data count {len(val_target)} ({context})"
+                )
+        assert resolved_match_mode is not None
+        assert resolved_intrinsic_dim is not None
+        sig2_actual = resolve_nid_variance(
+            sig2_ref, inferred_dim, resolved_intrinsic_dim, resolved_match_mode
+        )
+        assert noise_train_seed is not None and noise_val_seed is not None
+        fit_train = inflate_nid_latents(
+            train_target,
+            train_basis,
+            sig2=sig2_actual,
+            noise_seed=noise_train_seed,
+            context=f"{context} train NID target",
+        )
+        fit_val = inflate_nid_latents(
+            val_target,
+            val_basis,
+            sig2=sig2_actual,
+            noise_seed=noise_val_seed,
+            context=f"{context} val NID target",
+        )
+        train_perturbation = fit_train.astype(np.float64) - train_target.astype(
+            np.float64
+        )
+        val_perturbation = fit_val.astype(np.float64) - val_target.astype(np.float64)
+        actual_directional_variance = float(sig2_actual)
+        normal_dim = int(inferred_dim - resolved_intrinsic_dim)
+        empirical_variance_per_dim = float(np.mean(train_perturbation**2))
+        empirical_energy = float(
+            empirical_mean_squared_perturbation(train_perturbation)
+        )
+        expected_energy = float(
+            expected_mean_squared_perturbation(
+                inferred_dim, resolved_intrinsic_dim, sig2_actual, "nid"
+            )
+        )
+        val_empirical_energy = float(
+            empirical_mean_squared_perturbation(val_perturbation)
+        )
+        val_expected_energy = float(
+            expected_mean_squared_perturbation(
+                inferred_dim, resolved_intrinsic_dim, sig2_actual, "nid"
+            )
+        )
+        empirical_directional_variance = float(empirical_energy / max(normal_dim, 1))
+        tangent_component = np.asarray(
+            tangent_project(train_perturbation, train_basis), dtype=np.float64
+        )
+        tangent_component_max_abs = float(np.max(np.abs(tangent_component)))
+        tangent_mean_squared = float(np.mean(np.sum(tangent_component**2, axis=1)))
+        val_tangent_component = np.asarray(
+            tangent_project(val_perturbation, val_basis), dtype=np.float64
+        )
+        val_tangent_component_max_abs = float(np.max(np.abs(val_tangent_component)))
+        for label, value in (
+            ("empirical_variance_per_dim", empirical_variance_per_dim),
+            ("empirical_mean_squared_perturbation", empirical_energy),
+            ("expected_mean_squared_perturbation", expected_energy),
+            ("empirical_directional_variance", empirical_directional_variance),
+            ("val_empirical_mean_squared_perturbation", val_empirical_energy),
+            ("val_expected_mean_squared_perturbation", val_expected_energy),
+            ("tangent_component_max_abs", tangent_component_max_abs),
+            ("tangent_mean_squared_perturbation", tangent_mean_squared),
+            ("val_tangent_component_max_abs", val_tangent_component_max_abs),
+        ):
+            if not np.isfinite(value):
+                raise FlowError(f"non-finite {label} in NID inflation ({context})")
+        if tangent_component_max_abs > 1e-4:
+            raise FlowError(
+                f"NID perturbation has non-zero tangent component "
+                f"{tangent_component_max_abs:.3g} ({context})"
+            )
+        noise_applied = True
+        target_distribution = (
+            f"nid_inflated_normalized_train_latents_sig2_ref_"
+            f"{format_float(sig2_ref)}_sig2_actual_{format_float(sig2_actual)}"
+            f"_d_{resolved_intrinsic_dim}_match_{resolved_match_mode}"
+        )
+        val_target_distribution = target_distribution
+        nid_metadata = {
+            "match_mode": resolved_match_mode,
+            "intrinsic_dim": int(resolved_intrinsic_dim),
+            "d_used": int(resolved_intrinsic_dim),
+            "tangent_dim": int(resolved_intrinsic_dim),
+            "normal_dim": normal_dim,
+            "direction_variance": float(sig2_actual),
+            "empirical_directional_variance": empirical_directional_variance,
+            "tangent_component_max_abs": tangent_component_max_abs,
+            "tangent_mean_squared_perturbation": tangent_mean_squared,
+            "val_tangent_component_max_abs": val_tangent_component_max_abs,
+        }
+        if geometry_id is not None:
+            nid_metadata["geometry_id"] = str(geometry_id)
     if inflation_name == "iid":
         assert noise_train_seed is not None and noise_val_seed is not None
         train_noise = make_iid_noise(
@@ -586,6 +1036,16 @@ def train_flow(
         "noise_val_seed": noise_val_seed,
         "target_distribution": target_distribution,
     }
+    if inflation_name == "nid":
+        training_config.update(
+            {
+                "match_mode": resolved_match_mode,
+                "intrinsic_dim": int(resolved_intrinsic_dim),
+                "normal_dim": int(inferred_dim - int(resolved_intrinsic_dim)),
+            }
+        )
+        if geometry_id is not None:
+            training_config["geometry_id"] = str(geometry_id)
     training_config_hash = config_hash(training_config)
 
     resolved_device = resolve_device(device)
@@ -715,7 +1175,8 @@ def train_flow(
     extra = dict(metadata or {})
     if flow_id is not None:
         extra["flow_id"] = str(flow_id)
-    group = str(extra.get("group") or ("A" if inflation_name == "none" else "B"))
+    default_group = {"none": "A", "iid": "B", "nid": "D"}[inflation_name]
+    group = str(extra.get("group") or default_group)
     flow_id_value = extra.get("flow_id")
     model_id = (
         f"{flow_id_value}_{training_config_hash[:8]}_{weights_hash[:8]}"
@@ -764,6 +1225,8 @@ def train_flow(
         "final_epoch_train_nll_per_dim": float(history[-1]["train_nll_per_dim"]),
         "final_epoch_val_nll_per_dim": float(history[-1]["val_nll_per_dim"]),
     }
+    if inflation_name == "nid":
+        training_fields.update(nid_metadata)
     if extra.get("flow_id"):
         training_fields["flow_id"] = str(extra["flow_id"])
     merged_metadata: dict[str, Any] = {**extra, **training_fields}
@@ -1191,19 +1654,24 @@ def load_codec_artifacts(
 
 __all__ = [
     "FLOW_CHECKPOINT_FILENAME",
+    "MATCH_MODES",
     "CodecArtifacts",
     "FlowError",
     "LoadedFlow",
     "TrainedFlow",
     "default_flow_id",
+    "describe_nid_geometry",
     "flow_nll_per_dim",
     "flow_score",
     "iid_val_noise_seed",
     "inflate_iid_latents",
+    "inflate_nid_latents",
     "load_codec_artifacts",
     "load_flow",
     "make_iid_noise",
     "normalize_dataset_name",
+    "normalize_match_mode",
+    "resolve_nid_variance",
     "save_flow_checkpoint",
     "train_flow",
 ]

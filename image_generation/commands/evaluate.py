@@ -18,7 +18,10 @@ from image_generation.artifacts import (
     verify_run,
 )
 from image_generation.codec import CodecError, load_codec
-from image_generation.commands.sample import _resolve_sampling_request
+from image_generation.commands.sample import (
+    _resolve_sampling_request,
+    resolve_nid_flow_binding,
+)
 from image_generation.common import (
     atomic_save_npy,
     atomic_save_npz,
@@ -179,20 +182,25 @@ def _resolve_coordinates(args: argparse.Namespace, layout: Layout) -> dict[str, 
         )
         request_alpha = getattr(args, "alpha", None)
         alpha: float | None = None
-        if group == "F":
+        if group in ("F", "E"):
             alpha = 1.0 if request_alpha is None else float(request_alpha)
             if not np.isfinite(alpha) or alpha < 0.0:
                 raise FlowError(
                     f"--alpha must be finite and non-negative, got {alpha!r}"
                 )
-        elif group == "pca_B":
+        elif group in ("pca_B", "pca_D"):
             if request_alpha is not None and not np.isclose(
                 float(request_alpha), 1.0, rtol=0.0, atol=0.0
             ):
                 raise FlowError(
-                    "alpha does not apply to group pca_B; group pca_B records alpha=1.0"
+                    f"alpha does not apply to group {group}; group {group} "
+                    "records alpha=1.0"
                 )
             alpha = 1.0
+        elif group == "D":
+            if request_alpha is not None:
+                raise FlowError("--alpha does not apply to group 'D' in evaluate")
+            alpha = None
         elif request_alpha is not None:
             raise FlowError(f"--alpha does not apply to group {group!r} in evaluate")
         sample_seed = seed if args.sample_seed is None else int(args.sample_seed)
@@ -202,19 +210,37 @@ def _resolve_coordinates(args: argparse.Namespace, layout: Layout) -> dict[str, 
         split = str(args.split)
         if split not in ("val", "test"):
             raise FlowError(f"--split must be 'val' or 'test', got {split!r}")
-        flow_id = (
-            _validate_token(args.flow_id, "flow_id")
-            if args.flow_id is not None
-            else default_flow_id(
+        if args.flow_id is not None:
+            flow_id = _validate_token(args.flow_id, "flow_id")
+        elif inflation == "nid":
+            binding = resolve_nid_flow_binding(
+                layout,
+                dataset=dataset,
+                latent_dim=latent_dim,
+                seed=seed,
+                sig2_ref=float(sig2_ref),
+                match_mode=getattr(args, "match_mode", None),
+                geometry_dir=(
+                    Path(args.geometry_dir)
+                    if getattr(args, "geometry_dir", None) is not None
+                    else None
+                ),
+                geometry_id=getattr(args, "geometry_id", None),
+                codec_dir=Path(args.codec_dir)
+                if getattr(args, "codec_dir", None) is not None
+                else layout.codec_dir(dataset, latent_dim, seed),
+            )
+            flow_id = _validate_token(str(binding["flow_id"]), "flow_id")
+        else:
+            flow_id = default_flow_id(
                 dataset, latent_dim, seed, inflation=inflation, sig2=sig2_ref
             )
-        )
         base_batch_id = make_base_batch_id(latent_dim, n_samples, sample_seed)
         y_batch_id = make_y_batch_id(flow_id, base_batch_id)
-        if group == "F":
-            artifact_id = make_sample_artifact_id("F", split, alpha=alpha)
+        if group in ("F", "E"):
+            artifact_id = make_sample_artifact_id(group, split, alpha=alpha)
             sample_run_id = make_sample_run_id(
-                "F",
+                group,
                 dataset,
                 latent_dim,
                 seed,
@@ -223,10 +249,10 @@ def _resolve_coordinates(args: argparse.Namespace, layout: Layout) -> dict[str, 
                 split,
                 alpha=alpha,
             )
-        elif group == "pca_B":
-            artifact_id = make_sample_artifact_id("pca_B", split)
+        elif group in ("pca_B", "pca_D"):
+            artifact_id = make_sample_artifact_id(group, split)
             sample_run_id = make_sample_run_id(
-                "pca_B", dataset, latent_dim, seed, sample_seed, n_samples, split
+                group, dataset, latent_dim, seed, sample_seed, n_samples, split
             )
         else:
             artifact_id = make_sample_artifact_id(group, split)
@@ -826,8 +852,8 @@ def _handle_evaluate(args: argparse.Namespace) -> int:
                         f"{sample_run_id} at {sample_run_dir}: {exc}"
                     ) from exc
                 group_label = (
-                    f"F_alpha_{format_float(sample_alpha)}"
-                    if group == "F" and sample_alpha is not None
+                    f"{group}_alpha_{format_float(sample_alpha)}"
+                    if group in ("F", "E") and sample_alpha is not None
                     else group
                 )
                 extractor_info = {
@@ -1011,6 +1037,9 @@ def _handle_evaluate(args: argparse.Namespace) -> int:
             sig2_actual = sample_config.get(
                 "sig2_actual", manifest.get("sig2_actual", 0.0)
             )
+            match_mode_value = sample_config.get(
+                "match_mode", manifest.get("match_mode")
+            )
             metrics_doc: dict[str, Any] = {
                 "stage": "evaluate",
                 "dataset": dataset,
@@ -1018,8 +1047,17 @@ def _handle_evaluate(args: argparse.Namespace) -> int:
                 "seed": seed,
                 "group": group,
                 "inflation": inflation,
+                "match_mode": match_mode_value,
                 "sig2_ref": float(sig2_ref),
                 "sig2_actual": float(sig2_actual or 0.0),
+                "direction_variance": sample_config.get(
+                    "direction_variance", manifest.get("direction_variance")
+                ),
+                "d_est": sample_config.get("d_est", manifest.get("d_est")),
+                "d_used": sample_config.get("d_used", manifest.get("d_used")),
+                "relative_codim": sample_config.get(
+                    "relative_codim", manifest.get("relative_codim")
+                ),
                 "alpha": sample_alpha,
                 "sample_status": sample_status,
                 "sample_not_evaluable": bool(sample_status != "ok"),
@@ -1142,8 +1180,17 @@ def _handle_evaluate(args: argparse.Namespace) -> int:
                 seed=seed,
                 group=group,
                 inflation=inflation,
+                match_mode=match_mode_value,
                 sig2_ref=float(sig2_ref),
                 sig2_actual=float(sig2_actual or 0.0),
+                direction_variance=sample_config.get(
+                    "direction_variance", manifest.get("direction_variance")
+                ),
+                d_est=sample_config.get("d_est", manifest.get("d_est")),
+                d_used=sample_config.get("d_used", manifest.get("d_used")),
+                relative_codim=sample_config.get(
+                    "relative_codim", manifest.get("relative_codim")
+                ),
                 alpha=sample_alpha,
                 sample_status=sample_status,
                 sample_not_evaluable=bool(sample_status != "ok"),
@@ -1229,6 +1276,9 @@ def register(subparsers: argparse._SubParsersAction) -> None:
     parser.add_argument("--sample-seed", type=int, default=None)
     parser.add_argument("--split", choices=("val", "test"), default="val")
     parser.add_argument("--flow-id", default=None)
+    parser.add_argument("--match-mode", default=None)
+    parser.add_argument("--geometry-dir", default=None)
+    parser.add_argument("--geometry-id", default=None)
     parser.add_argument("--alpha", type=float, default=None)
     parser.add_argument(
         "--memory-check",

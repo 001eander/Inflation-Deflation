@@ -677,6 +677,8 @@ def estimate_generation_geometry(
     reference_k: int | None = None,
     relative_tolerance: float | None = None,
     thresholds: Mapping[str, Any] | None = None,
+    query_ids: Any | None = None,
+    exclude_self: bool = False,
     context: str = "generation geometry",
 ) -> GenerationGeometryResult:
     """Estimate tangent/normal spaces at generation points using a train bank.
@@ -688,6 +690,11 @@ def estimate_generation_geometry(
     :func:`geometry.assess_reliability`.  If the geometry run is
     ``not_evaluable`` or has no normal space, no retrieval is performed and all
     samples are marked ``no_normal_space`` so callers keep the input unchanged.
+
+    When ``exclude_self`` is true, ``query_ids`` supplies one sample identifier
+    per query and a library row is excluded from that query when its sample ID
+    matches.  This is used when estimating normal spaces at clean training
+    points; generation queries leave the default ``exclude_self=False``.
     """
     started = time.perf_counter()
     if not isinstance(reference, GeometryReference):
@@ -698,6 +705,21 @@ def estimate_generation_geometry(
     ambient_dim = int(reference.ambient_dim)
     query_array = _as_query_matrix(queries, ambient_dim, context=context)
     query_count = int(query_array.shape[0])
+    resolved_query_ids: list[Any] | None = None
+    if exclude_self:
+        if query_ids is None:
+            raise DenoiseError(f"exclude_self=True requires query_ids ({context})")
+        try:
+            resolved_query_ids = list(query_ids)
+        except TypeError as exc:
+            raise DenoiseError(
+                f"query_ids must be a sequence of sample identifiers ({context})"
+            ) from exc
+        if len(resolved_query_ids) != query_count:
+            raise DenoiseError(
+                f"query_ids length {len(resolved_query_ids)} does not match "
+                f"query count {query_count} ({context})"
+            )
     effective_k = (
         tuple(reference.k_values)
         if k_values is None
@@ -798,9 +820,20 @@ def estimate_generation_geometry(
     try:
         for k in effective_k:
             retrieval_started = time.perf_counter()
-            neighborhoods = geometry.find_neighborhoods(
-                points, query_array, k, index=bank.index
-            )
+            if exclude_self:
+                neighborhoods = geometry.find_neighborhoods(
+                    points,
+                    query_array,
+                    k,
+                    library_ids=bank.ids,
+                    query_ids=resolved_query_ids,
+                    exclude_self=True,
+                    index=bank.index,
+                )
+            else:
+                neighborhoods = geometry.find_neighborhoods(
+                    points, query_array, k, index=bank.index
+                )
             retrieval_s += time.perf_counter() - retrieval_started
             means = np.empty((query_count, ambient_dim), dtype=np.float64)
             tangent_bases = np.empty(
