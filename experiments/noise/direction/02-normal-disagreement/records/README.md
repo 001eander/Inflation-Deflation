@@ -32,9 +32,9 @@ python -B -X utf8 audit.py --sample
 若要重新生成全套数据，用一个新的输出目录。以下命令从仓库根目录运行，使用上面准备的同一解释器。前两条重新生成几何结果和配对分析，最后一条用归档的汇总表重画三张图。
 
 ```bash
-python -B -X utf8 extensions/direction/02-normal-disagreement/records/run.py --out outputs/diagnostics/d05
-python -B -X utf8 extensions/direction/02-normal-disagreement/records/uncertainty.py --out outputs/diagnostics/d05
-python -B -X utf8 extensions/direction/02-normal-disagreement/records/plot.py --out outputs/analysis/d05
+python -B -X utf8 experiments/noise/direction/02-normal-disagreement/records/run.py --out outputs/diagnostics/d05
+python -B -X utf8 experiments/noise/direction/02-normal-disagreement/records/uncertainty.py --out outputs/diagnostics/d05
+python -B -X utf8 experiments/noise/direction/02-normal-disagreement/records/plot.py --out outputs/analysis/d05
 ```
 
 ## 复核记录

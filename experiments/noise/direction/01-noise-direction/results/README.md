@@ -39,5 +39,5 @@
 在仓库根目录执行以下命令，只需要 Python 3.8 或更高版本的标准库。[验算脚本](check.py)从逐模型表重算均值、样本标准差和配对差，核对训练记录、复用对照及归一化 KS。归一化 KS 与已有复核表比对，脚本不加载权重。
 
 ```bash
-python -X utf8 extensions/direction/01-noise-direction/results/check.py
+python -X utf8 experiments/noise/direction/01-noise-direction/results/check.py
 ```

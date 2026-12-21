@@ -57,7 +57,7 @@
 在安装了 NumPy 与 SciPy 的环境中，从仓库根目录执行以下命令。
 
 ```bash
-python -X utf8 extensions/direction/01-noise-direction/diagnostics/geometry.py
+python -X utf8 experiments/noise/direction/01-noise-direction/diagnostics/geometry.py
 ```
 
 [脚本](geometry.py)重新生成三份 500 点参考库和 20 万个查询点，逐组核对平均夹角、99% 分位数及大误差点数。它只检查几何部分。重新计算模型密度还需要各模型权重。

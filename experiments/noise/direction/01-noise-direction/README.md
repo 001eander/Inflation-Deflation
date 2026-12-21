@@ -134,5 +134,5 @@
 ## 复现方式
 
 - **训练设置**　基于[上游版本 f2158f8](https://github.com/001eander/Inflation-Deflation/tree/f2158f86f798e49c88808a0043b069169e266661)。使用 BNAF，6 个隐藏层，宽度 210，Adam 初始学习率 0.1。[三批配置、运行环境与校验值](records/)
-- **检查数据**　在仓库根目录运行 `python -X utf8 extensions/direction/01-noise-direction/results/check.py` 可从逐模型记录核对主表和配对差。[几何复算脚本](diagnostics/geometry.py)可单独复算估计方向，不需要 GPU。
+- **检查数据**　在仓库根目录运行 `python -X utf8 experiments/noise/direction/01-noise-direction/results/check.py` 可从逐模型记录核对主表和配对差。[几何复算脚本](diagnostics/geometry.py)可单独复算估计方向，不需要 GPU。
 - **绘图**　使用最后一步权重在 CPU 重新计算角度密度，正式 KS 取 GPU 记录。仓库保存结果表、图表和复核脚本，训练权重、原始压缩包与云端环境单独留存。[图表对应的数据](figures/)

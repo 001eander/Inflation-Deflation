@@ -1,6 +1,6 @@
 # Inflation-Deflation 加噪拓展实验
 
-[项目首页](../README.zh.md) · [原论文](https://jmlr.org/papers/v24/21-0235.html) · [球面复现基线 PR #6](https://github.com/001eander/Inflation-Deflation/pull/6)
+[项目首页](../../README.zh.md) · [原论文](https://jmlr.org/papers/v24/21-0235.html) · [球面复现基线 PR #6](https://github.com/001eander/Inflation-Deflation/pull/6)
 
 我们在同一个球面密度估计任务上，分别考察**什么时候加、在哪里加、沿什么方向加**。目前收录三份训练报告和一份几何实验报告，共 66 次正式训练、800 万次方向分歧检查和 25 张图。
 

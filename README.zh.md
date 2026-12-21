@@ -26,7 +26,7 @@ inflation-deflation 方法与 [Manifold Flow](https://github.com/johannbrehmer/m
 
 ### 实验
 
-**课程项目** · [球面加噪拓展实验](extensions/README.md)在 sphere / correlated 复现的基础上，比较加噪时机、局部强度和方向对密度估计的影响，收录 66 次训练的结果与图表。
+**课程项目** · [球面加噪拓展实验](experiments/noise/README.md)在 sphere / correlated 复现的基础上，比较加噪时机、局部强度和方向对密度估计的影响，收录 66 次训练的结果与图表。
 
 我们在多种流形上验证了该方法的有效性：
 

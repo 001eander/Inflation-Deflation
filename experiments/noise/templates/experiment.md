@@ -2,7 +2,7 @@
 
 [返回实验首页](../README.md)
 
-在对应维度下新建一批实验的目录，例如 `extensions/time/02-step-schedule/`。用简短的英文名标明这次测试的变化，历史批次保留原样。将下列模板复制到该目录的 README.md，补充结果后更新维度索引和[实验首页](../README.md)。
+在对应维度下新建一批实验的目录，例如 `experiments/noise/time/02-step-schedule/`。用简短的英文名标明这次测试的变化，历史批次保留原样。将下列模板复制到该目录的 README.md，补充结果后更新维度索引和[实验首页](../README.md)。
 
 ```text
 02-step-schedule/
