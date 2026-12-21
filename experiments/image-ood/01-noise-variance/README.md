@@ -74,7 +74,7 @@
 在仓库根目录执行以下命令，用 Python 标准库复核随附的表格和日志。
 
 ```bash
-python -B -X utf8 extensions/image-ood/01-noise-variance/results/check.py
+python -B -X utf8 experiments/image-ood/01-noise-variance/results/check.py
 ```
 
 从模型分数重算 AUROC 需要原始结果包，详见[数据来源与复现方式](records/README.md)。训练工程、数据集、权重、逐图分数及平台原始日志单独保管。
