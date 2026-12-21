@@ -96,6 +96,9 @@ class Layout:
     def extractor_dir(self, name: str) -> Path:
         return self.root / "extractors" / name
 
+    def protocol_path(self, name: str) -> Path:
+        return self.root / "protocols" / f"{name}.json"
+
     def codec_dir(self, dataset: str, D: int, seed: int) -> Path:
         return self.root / "codecs" / dataset / f"D_{int(D)}" / f"seed_{int(seed)}"
 

@@ -1614,7 +1614,7 @@ def _run_abc_pilot(
     device = str(options.get("device", "auto"))
     force = bool(options.get("force", False))
     layout = Layout(output_root)
-    n_samples = int(options.get("n_samples", 256))
+    n_samples = int(256 if options.get("n_samples") is None else options["n_samples"])
     if n_samples < 1:
         raise ExperimentError(f"n_samples must be positive, got {n_samples}")
     sample_seed = (
@@ -1970,3 +1970,972 @@ def run_cifar10_pilot(options: dict[str, Any]) -> dict[str, Any]:
             f"got {requested!r}"
         )
     return _run_abc_pilot(options, dataset="cifar10", preset=PRESET_CIFAR10_PILOT)
+
+
+# ---------------------------------------------------------------------------
+# MNIST full-mechanism preset (ticket #19)
+# ---------------------------------------------------------------------------
+
+
+_FULL_TRAINING_OPTION_KEYS: tuple[str, ...] = (
+    "extractor_seed",
+    "extractor_epochs",
+    "extractor_batch_size",
+    "extractor_learning_rate",
+    "codec_hidden_dims",
+    "codec_epochs",
+    "codec_batch_size",
+    "codec_learning_rate",
+    "codec_activation",
+    "flow_epochs",
+    "flow_max_steps",
+    "flow_batch_size",
+    "flow_hidden_dim",
+    "flow_n_layers",
+    "flow_learning_rate",
+    "flow_max_train_samples",
+    "flow_max_val_samples",
+    "noise_seed",
+    "sample_batch_size",
+    "eval_batch_size",
+    "chunk_size",
+    "pr_k",
+    "png_max_images",
+    "max_train_samples",
+    "max_val_samples",
+    "max_test_samples",
+    "eval_memory_check",
+)
+
+
+def _full_training_options(options: dict[str, Any]) -> dict[str, Any]:
+    training: dict[str, Any] = {}
+    for key in _FULL_TRAINING_OPTION_KEYS:
+        if key in options and options[key] is not None:
+            training[key] = options[key]
+    if "eval_memory_check" in options and options["eval_memory_check"] is not None:
+        training["eval_memory_check"] = bool(options["eval_memory_check"])
+    return training
+
+
+def _full_runtime_overrides(options: dict[str, Any]) -> dict[str, Any]:
+    overrides: dict[str, Any] = {}
+    for key in ("extractor_dir", "codec_dir", "geometry_dir", "sample_seed"):
+        value = options.get(key)
+        if value is not None:
+            overrides[key] = str(value)
+    return overrides
+
+
+def _append_max_sample_flags(
+    args: list[str], training: dict[str, Any], *, prefixes: dict[str, str]
+) -> None:
+    for source_key, flag in prefixes.items():
+        value = training.get(source_key)
+        if value is not None:
+            args.extend([flag, str(int(value))])
+
+
+def _read_codec_manifest_fields(codec_dir: Path) -> dict[str, Any]:
+    try:
+        manifest = load_manifest(codec_dir)
+    except Exception:  # noqa: BLE001 - downstream validation reports missing artifacts
+        return {}
+    return {
+        "codec_id": manifest.get("codec_id")
+        or manifest.get("model_id")
+        or manifest.get("codec_model_id"),
+        "normalization_id": manifest.get("normalization_id"),
+        "split_id": manifest.get("split_id"),
+        "weights_hash": manifest.get("codec_weights_hash"),
+    }
+
+
+def _select_pair_geometry(
+    layout: Layout,
+    *,
+    protocol: dict[str, Any],
+    dim: int,
+    seed: int,
+    codec_dir: Path,
+    override_dir: Path | None,
+) -> dict[str, Any]:
+    from .protocol import (
+        discover_geometry_summaries,
+        read_geometry_summary,
+        select_geometry_summary,
+    )
+
+    if override_dir is not None:
+        summary = read_geometry_summary(
+            override_dir, dataset="mnist", dim=dim, seed=seed
+        )
+        return summary
+    summaries = discover_geometry_summaries(layout, dataset="mnist", dim=dim, seed=seed)
+    codec_fields = _read_codec_manifest_fields(codec_dir)
+    matched = summaries
+    if codec_fields.get("codec_id"):
+        filtered = [
+            entry
+            for entry in summaries
+            if entry.get("codec_id") in (None, codec_fields["codec_id"])
+        ]
+        if filtered:
+            matched = filtered
+    selected = select_geometry_summary(matched)
+    if selected is None:
+        missing = f"no geometry run found under {layout.root / 'geometry' / 'mnist' / f'D_{dim}' / f'seed_{seed}'}"
+        return {
+            "geometry_id": None,
+            "geometry_dir": None,
+            "status": "missing",
+            "reason": missing,
+            "d_est": None,
+            "d_used": None,
+            "relative_codim": None,
+            "rounding_rule": None,
+            "k_values": None,
+            "reference_k": None,
+            "evaluable": False,
+            "problems": [],
+        }
+    return selected
+
+
+def _dry_run_mnist_full(
+    options: dict[str, Any],
+    protocol: dict[str, Any],
+    *,
+    pairs: list[tuple[int, int]],
+    output_root: Path,
+    logs_root: Path,
+    job_tag: str,
+    worker_label: str,
+    device: str,
+    evaluate_test: bool,
+) -> list[str]:
+    commands: list[str] = []
+    layout = Layout(output_root)
+    training = protocol["training"]
+    split_seed = protocol["split"]["split_seed"]
+    val_fraction = protocol["split"]["val_fraction"]
+    data_root = protocol["data_root"]
+    extractor_id = protocol["extractor"]["id"]
+    geometry = protocol["geometry"]
+
+    def emit(text: str) -> None:
+        commands.append(text)
+        print(f"dry_run {text}")
+
+    if options.get("extractor_dir") is None:
+        emit(
+            "command: prepare-extractor --dataset mnist --name "
+            f"{extractor_id} --seed {training.get('extractor_seed', 0)} "
+            f"--split-seed {split_seed} --val-fraction {val_fraction} "
+            f"--data-root {data_root} --output-root {output_root} "
+            f"--logs-root {logs_root} --job-tag {job_tag} --worker {worker_label} "
+            f"--device {device} --skip-existing"
+        )
+    for dim, seed in pairs:
+        emit(f"pair D={dim} seed={seed}")
+        emit(
+            f"command: train-codec --dataset mnist --latent-dim {dim} --seed {seed} "
+            f"--codec-dir {layout.codec_dir('mnist', dim, seed)} "
+            f"--output-root {output_root} --skip-existing"
+        )
+        if options.get("geometry_dir") is not None:
+            emit(f"command: geometry reuse --geometry-dir {options['geometry_dir']}")
+        else:
+            emit(
+                f"command: geometry --dataset mnist --latent-dim {dim} --seed {seed} "
+                f"--k-list {','.join(str(k) for k in geometry['k_values'])} "
+                f"--reference-k {geometry['reference_k']} "
+                f"--rounding-rule {geometry['rounding_rule']} "
+                f"--output-root {output_root} --skip-existing"
+            )
+        emit(
+            f"command: train-flow --dataset mnist --latent-dim {dim} --seed {seed} "
+            "--inflation none --output-root "
+            f"{output_root} --logs-root {logs_root} --job-tag {job_tag} "
+            f"--worker {worker_label} --device {device} --skip-existing"
+        )
+        for variance in protocol["variances"]:
+            if variance <= 0.0:
+                continue
+            emit(
+                f"command: train-flow --dataset mnist --latent-dim {dim} --seed {seed} "
+                f"--inflation iid --variance {variance} --output-root {output_root} "
+                "--skip-existing"
+            )
+            emit(
+                f"command: sample/evaluate D={dim} seed={seed} variance={variance} "
+                "groups=A,B,C,F(alpha="
+                + ",".join(str(a) for a in protocol["alphas"])
+                + "),pca_B split=val"
+            )
+            for match_mode in protocol["match_modes"]:
+                emit(
+                    f"command: train-flow --dataset mnist --latent-dim {dim} "
+                    f"--seed {seed} --inflation nid --variance {variance} "
+                    f"--match-mode {match_mode} --output-root {output_root} "
+                    "--skip-existing"
+                )
+                emit(
+                    f"command: sample/evaluate D={dim} seed={seed} variance={variance} "
+                    f"match_mode={match_mode} groups=D,E(alpha="
+                    + ",".join(str(a) for a in protocol["alphas"])
+                    + "),pca_D split=val"
+                )
+        if evaluate_test:
+            emit(
+                f"command: sample/evaluate D={dim} seed={seed} split=test "
+                "--evaluate-test final evaluation only"
+            )
+    return commands
+
+
+def run_mnist_full(options: dict[str, Any]) -> dict[str, Any]:
+    """Run the full MNIST A-F matrix, persistence and read-only summary."""
+    from .artifacts import get_job_tag
+    from .cli import main as cli_main
+    from .protocol import (
+        PRESET_MNIST_FULL,
+        ProtocolError,
+        build_mnist_full_plan,
+        build_mnist_protocol,
+        ensure_mnist_protocol,
+        make_full_eval_id,
+        read_geometry_summary,
+        resolve_worker_config,
+        shard_matrix_pairs,
+    )
+
+    requested_dataset = options.get("dataset")
+    if (
+        requested_dataset is not None
+        and normalize_dataset_name(requested_dataset) != "mnist"
+    ):
+        raise ExperimentError(
+            f"preset '{PRESET_MNIST_FULL}' supports dataset='mnist' only, "
+            f"got {requested_dataset!r}"
+        )
+    output_root = Path(options.get("output_root", DEFAULT_OUTPUT_ROOT))
+    logs_root = Path(options.get("logs_root", "logs/jobs"))
+    analysis_root = Path(options.get("analysis_root", DEFAULT_ANALYSIS_ROOT))
+    job_tag = str(options.get("job_tag") or get_job_tag(None))
+    device = str(options.get("device", "auto"))
+    force = bool(options.get("force", False))
+    reuse_flag = "--force" if force else "--skip-existing"
+    evaluate_test = bool(options.get("evaluate_test", False))
+    split_option = str(options.get("split", "val") or "val")
+    if split_option == "test" and not evaluate_test:
+        raise ExperimentError(
+            "mnist-full reserves the test split for final evaluation; pass "
+            "--evaluate-test to run the explicit test evaluation stage"
+        )
+    layout = Layout(output_root)
+    training = _full_training_options(options)
+    runtime_overrides = _full_runtime_overrides(options)
+    extractor_dir_arg = options.get("extractor_dir")
+    if extractor_dir_arg is not None and not Path(extractor_dir_arg).is_dir():
+        raise ExperimentError(
+            f"extractor directory does not exist: {extractor_dir_arg}"
+        )
+    codec_dir_arg = options.get("codec_dir")
+    if codec_dir_arg is not None and not Path(codec_dir_arg).is_dir():
+        raise ExperimentError(f"codec directory does not exist: {codec_dir_arg}")
+    geometry_dir_arg = options.get("geometry_dir")
+    if geometry_dir_arg is not None and not Path(geometry_dir_arg).is_dir():
+        raise ExperimentError(f"geometry directory does not exist: {geometry_dir_arg}")
+
+    try:
+        candidate = build_mnist_protocol(
+            dims=options.get("dims"),
+            seeds=options.get("seeds"),
+            variances=options.get("variances"),
+            match_modes=options.get("match_modes"),
+            alphas=options.get("alphas"),
+            n_samples=options.get("n_samples"),
+            geometry_k_values=options.get("geometry_k_values"),
+            geometry_reference_k=options.get("geometry_reference_k"),
+            split_seed=int(options.get("split_seed", 1224)),
+            val_fraction=float(options.get("val_fraction", 0.1)),
+            data_root=str(options.get("data_root") or DEFAULT_DATA_ROOT),
+            training=training,
+            pilot_summary=options.get("pilot_summary"),
+            analysis_root=analysis_root,
+            extractor_id=str(options.get("extractor_id") or "mnist_cnn_v1"),
+            runtime_overrides=runtime_overrides,
+        )
+        worker_index, num_workers = resolve_worker_config(options)
+        pairs = shard_matrix_pairs(candidate, worker_index, num_workers)
+    except ProtocolError as exc:
+        raise ExperimentError(str(exc)) from exc
+    worker_label = f"{worker_index}/{num_workers}"
+
+    if bool(options.get("dry_run", False)):
+        commands = _dry_run_mnist_full(
+            options,
+            candidate,
+            pairs=pairs,
+            output_root=output_root,
+            logs_root=logs_root,
+            job_tag=job_tag,
+            worker_label=worker_label,
+            device=device,
+            evaluate_test=evaluate_test,
+        )
+        return {
+            "exit_code": 0,
+            "summary": {
+                "rows": [],
+                "anomalies": [],
+                "not_evaluable": [],
+                "dry_run": True,
+                "commands": commands,
+            },
+            "report_dir": None,
+            "stage_failures": [],
+            "protocol": candidate,
+            "dry_run": True,
+        }
+
+    try:
+        protocol, _created = ensure_mnist_protocol(layout, candidate)
+    except ProtocolError as exc:
+        raise ExperimentError(str(exc)) from exc
+    training = dict(protocol["training"])
+    evaluation_cfg = protocol["evaluation"]
+    dims = [int(value) for value in protocol["dims"]]
+    seeds = [int(value) for value in protocol["seeds"]]
+    split_seed = int(protocol["split"]["split_seed"])
+    val_fraction = float(protocol["split"]["val_fraction"])
+    data_root = str(protocol["data_root"])
+    extractor_id = str(protocol["extractor"]["id"])
+    geometry_cfg = protocol["geometry"]
+    failures: list[dict[str, Any]] = []
+
+    def _remote_args() -> list[str]:
+        return [
+            "--output-root",
+            str(output_root),
+            "--logs-root",
+            str(logs_root),
+            "--job-tag",
+            job_tag,
+            "--worker",
+            worker_label,
+            "--device",
+            device,
+        ]
+
+    def _run_stage(stage: str, args: list[str], label: str) -> int:
+        try:
+            code = int(cli_main(args) or 0)
+        except SystemExit as exc:  # pragma: no cover - argparse errors
+            code = int(exc.code or 1)
+        except Exception as exc:  # noqa: BLE001 - localized stage failure
+            print(f"stage_failure stage={stage} label={label} error={exc}")
+            code = 1
+        if code != 0:
+            failures.append(
+                {
+                    "stage": stage,
+                    "label": label,
+                    "cli_args": list(args),
+                    "exit_code": code,
+                }
+            )
+            print(f"stage_failure stage={stage} label={label} exit_code={code}")
+        return code
+
+    # 1. Global fixed feature extractor (once).
+    if extractor_dir_arg is not None:
+        extractor_dir = Path(extractor_dir_arg)
+    else:
+        extractor_args = [
+            "prepare-extractor",
+            "--dataset",
+            "mnist",
+            "--name",
+            extractor_id,
+            "--seed",
+            str(int(training.get("extractor_seed", 0))),
+            "--split-seed",
+            str(split_seed),
+            "--val-fraction",
+            str(val_fraction),
+            "--data-root",
+            data_root,
+            "--epochs",
+            str(int(training.get("extractor_epochs", 10))),
+            "--batch-size",
+            str(int(training.get("extractor_batch_size", 128))),
+            "--learning-rate",
+            str(float(training.get("extractor_learning_rate", 1e-3))),
+            *_remote_args(),
+            reuse_flag,
+        ]
+        _append_max_sample_flags(
+            extractor_args,
+            training,
+            prefixes={
+                "max_train_samples": "--max-train-samples",
+                "max_val_samples": "--max-val-samples",
+                "max_test_samples": "--max-test-samples",
+            },
+        )
+        if _run_stage("extractor", extractor_args, "extractor") != 0:
+            raise ExperimentError(
+                f"mnist-full extractor stage failed; see "
+                f"{layout.extractor_dir(extractor_id)}"
+            )
+        extractor_dir = layout.extractor_dir(extractor_id)
+
+    # 2. Per-pair codec and geometry preparation (sharded by (D, seed)).
+    codec_dirs: dict[tuple[int, int], Path] = {}
+    geometry_by_pair: dict[tuple[int, int], dict[str, Any]] = {}
+    pair_failed: set[tuple[int, int]] = set()
+    for dim, seed in pairs:
+        pair_label = f"D{dim}_seed{seed}"
+        if codec_dir_arg is not None:
+            if len(pairs) > 1 or len(dims) * len(seeds) > 1:
+                raise ExperimentError(
+                    "--codec-dir override requires a single (D, seed) pair"
+                )
+            codec_dir = Path(codec_dir_arg)
+        else:
+            codec_args = [
+                "train-codec",
+                "--dataset",
+                "mnist",
+                "--latent-dim",
+                str(dim),
+                "--seed",
+                str(seed),
+                "--split-seed",
+                str(split_seed),
+                "--val-fraction",
+                str(val_fraction),
+                "--hidden-dims",
+                str(training.get("codec_hidden_dims", "256,128")),
+                "--activation",
+                str(training.get("codec_activation", "gelu")),
+                "--epochs",
+                str(int(training.get("codec_epochs", 10))),
+                "--batch-size",
+                str(int(training.get("codec_batch_size", 128))),
+                "--learning-rate",
+                str(float(training.get("codec_learning_rate", 1e-3))),
+                "--data-root",
+                data_root,
+                *_remote_args(),
+                reuse_flag,
+            ]
+            _append_max_sample_flags(
+                codec_args,
+                training,
+                prefixes={
+                    "max_train_samples": "--max-train-samples",
+                    "max_val_samples": "--max-val-samples",
+                    "max_test_samples": "--max-test-samples",
+                },
+            )
+            code = _run_stage("codec", codec_args, pair_label)
+            codec_dir = layout.codec_dir("mnist", dim, seed)
+            if code != 0 or not codec_dir.is_dir():
+                pair_failed.add((dim, seed))
+                geometry_by_pair[(dim, seed)] = {
+                    "geometry_id": None,
+                    "geometry_dir": None,
+                    "status": "missing",
+                    "reason": "codec stage failed",
+                    "evaluable": False,
+                    "problems": [],
+                }
+                continue
+        codec_dirs[(dim, seed)] = codec_dir
+        if geometry_dir_arg is not None:
+            if len(pairs) > 1 or len(dims) * len(seeds) > 1:
+                raise ExperimentError(
+                    "--geometry-dir override requires a single (D, seed) pair"
+                )
+            geometry_by_pair[(dim, seed)] = read_geometry_summary(
+                Path(geometry_dir_arg), dataset="mnist", dim=dim, seed=seed
+            )
+            continue
+        geometry_args = [
+            "geometry",
+            "--dataset",
+            "mnist",
+            "--latent-dim",
+            str(dim),
+            "--seed",
+            str(seed),
+            "--codec-dir",
+            str(codec_dir),
+            "--k-list",
+            ",".join(str(int(k)) for k in geometry_cfg["k_values"]),
+            "--reference-k",
+            str(int(geometry_cfg["reference_k"])),
+            "--rounding-rule",
+            str(geometry_cfg.get("rounding_rule", "round")),
+            "--val-quantile",
+            str(float(geometry_cfg.get("val_quantile", 0.95))),
+            "--relative-tolerance",
+            str(float(geometry_cfg.get("relative_tolerance", 1e-6))),
+            "--twonn-bootstrap",
+            str(int(geometry_cfg.get("twonn_bootstrap", 200))),
+            *_remote_args(),
+            reuse_flag,
+        ]
+        for flag, key in (
+            ("--max-train-samples", "max_train_samples"),
+            ("--max-val-samples", "max_val_samples"),
+        ):
+            if training.get(key) is not None:
+                geometry_args.extend([flag, str(int(training[key]))])
+        _run_stage("geometry", geometry_args, pair_label)
+        summary_geometry = _select_pair_geometry(
+            layout,
+            protocol=protocol,
+            dim=dim,
+            seed=seed,
+            codec_dir=codec_dir,
+            override_dir=None,
+        )
+        geometry_by_pair[(dim, seed)] = summary_geometry
+        if summary_geometry.get("status") not in ("ok", "not_evaluable"):
+            pair_failed.add((dim, seed))
+
+    # 3. Train flows: A once, IID per positive variance, NID per actual variance.
+    val_plan = build_mnist_full_plan(
+        protocol,
+        geometry_by_pair=geometry_by_pair,
+        split="val",
+        pairs=pairs,
+        output_root=output_root,
+    )
+
+    def _train_flow_for_entry(entry: dict[str, Any]) -> bool:
+        dim = int(entry["D"])
+        seed = int(entry["seed"])
+        flow_id = str(entry["flow_id"])
+        if entry["group"] == "A":
+            inflation = "none"
+            extra: list[str] = []
+        elif entry["group"] == "B":
+            inflation = "iid"
+            extra = ["--variance", str(float(entry["sig2_ref"]))]
+        else:
+            inflation = "nid"
+            canonical = entry.get("canonical_config") or {
+                "variance": entry["sig2_ref"],
+                "match_mode": entry["match_mode"],
+            }
+            geometry_dir_value = entry.get("geometry_dir")
+            extra = [
+                "--variance",
+                str(float(canonical["variance"])),
+                "--match-mode",
+                str(canonical["match_mode"]),
+            ]
+            if geometry_dir_value is not None:
+                extra.extend(["--geometry-dir", str(geometry_dir_value)])
+            else:
+                geometry_id_value = entry.get("geometry_id")
+                if geometry_id_value is not None:
+                    extra.extend(["--geometry-id", str(geometry_id_value)])
+        codec_dir = codec_dirs.get((dim, seed))
+        if codec_dir is None:
+            return False
+        flow_args = [
+            "train-flow",
+            "--dataset",
+            "mnist",
+            "--latent-dim",
+            str(dim),
+            "--seed",
+            str(seed),
+            "--inflation",
+            inflation,
+            *extra,
+            "--epochs",
+            str(int(training.get("flow_epochs", 10))),
+            "--batch-size",
+            str(int(training.get("flow_batch_size", 128))),
+            "--hidden-dim",
+            str(int(training.get("flow_hidden_dim", 64))),
+            "--n-layers",
+            str(int(training.get("flow_n_layers", 4))),
+            "--lr",
+            str(float(training.get("flow_learning_rate", 1e-3))),
+            "--codec-dir",
+            str(codec_dir),
+            *_remote_args(),
+            reuse_flag,
+        ]
+        if training.get("flow_max_steps") is not None:
+            flow_args.extend(["--max-steps", str(int(training["flow_max_steps"]))])
+        if training.get("flow_max_train_samples") is not None:
+            flow_args.extend(
+                [
+                    "--max-train-samples",
+                    str(int(training["flow_max_train_samples"])),
+                ]
+            )
+        if training.get("flow_max_val_samples") is not None:
+            flow_args.extend(
+                ["--max-val-samples", str(int(training["flow_max_val_samples"]))]
+            )
+        if training.get("noise_seed") is not None:
+            flow_args.extend(["--noise-seed", str(int(training["noise_seed"]))])
+        label = f"{entry['group']}_D{dim}_seed{seed}_{flow_id}"
+        return _run_stage("flow", flow_args, label) == 0
+
+    flow_ok: dict[tuple[int, int, str], bool] = {}
+    for entry in val_plan["flow_runs"]:
+        if entry.get("status") != "planned":
+            continue
+        key = (int(entry["D"]), int(entry["seed"]), str(entry["flow_id"]))
+        flow_ok[key] = _train_flow_for_entry(entry)
+
+    def _sample_args_for(
+        entry: dict[str, Any],
+        *,
+        codec_dir: Path,
+        alphas_batch: list[float] | None = None,
+        png_max_images: int,
+    ) -> list[str]:
+        dim = int(entry["D"])
+        seed = int(entry["seed"])
+        group = str(entry["group"])
+        args = [
+            "sample",
+            "--dataset",
+            "mnist",
+            "--latent-dim",
+            str(dim),
+            "--seed",
+            str(seed),
+            "--n-samples",
+            str(int(entry["n_samples"])),
+            "--sample-seed",
+            str(int(entry["sample_seed"])),
+            "--split",
+            str(entry["split"]),
+            "--batch-size",
+            str(int(training.get("sample_batch_size", 256))),
+            "--png-max-images",
+            str(int(png_max_images)),
+            "--codec-dir",
+            str(codec_dir),
+            *_remote_args(),
+            reuse_flag,
+        ]
+        geometry_dir_value = entry.get("geometry_dir")
+        flow_dir_value = entry.get("flow_dir")
+        if group == "A":
+            args.extend(["--group", "A", "--flow-dir", str(flow_dir_value)])
+        elif group in ("B", "C"):
+            args.extend(
+                [
+                    "--group",
+                    group,
+                    "--inflation",
+                    "iid",
+                    "--variance",
+                    str(float(entry["sig2_ref"])),
+                    "--flow-dir",
+                    str(flow_dir_value),
+                ]
+            )
+        elif group in ("F", "pca_B"):
+            args.extend(
+                [
+                    "--group",
+                    group,
+                    "--inflation",
+                    "iid",
+                    "--variance",
+                    str(float(entry["sig2_ref"])),
+                    "--flow-dir",
+                    str(flow_dir_value),
+                    "--geometry-dir",
+                    str(geometry_dir_value),
+                ]
+            )
+            if group == "F":
+                values = alphas_batch if alphas_batch is not None else [entry["alpha"]]
+                args.extend(
+                    ["--alphas", ",".join(format_float(float(a)) for a in values)]
+                )
+        else:
+            args.extend(
+                [
+                    "--group",
+                    group,
+                    "--inflation",
+                    "nid",
+                    "--variance",
+                    str(float(entry["cli_sig2_ref"])),
+                    "--match-mode",
+                    str(entry["cli_match_mode"]),
+                    "--flow-dir",
+                    str(flow_dir_value),
+                    "--geometry-dir",
+                    str(geometry_dir_value),
+                ]
+            )
+            if group == "E":
+                values = alphas_batch if alphas_batch is not None else [entry["alpha"]]
+                args.extend(
+                    ["--alphas", ",".join(format_float(float(a)) for a in values)]
+                )
+        return args
+
+    def _run_sampling_and_evaluation(plan: dict[str, Any], split_name: str) -> None:
+        planned = [
+            entry
+            for entry in plan["sample_runs"]
+            if entry.get("status") == "planned" and entry.get("sample_run_dir")
+        ]
+        unique_by_dir: dict[str, dict[str, Any]] = {}
+        for entry in sorted(
+            planned,
+            key=lambda item: (
+                not bool(item.get("is_canonical", True)),
+                str(item["sample_run_dir"]),
+                str(item["group"]),
+                -1.0 if item["alpha"] is None else float(item["alpha"]),
+                str(item.get("flow_id")),
+            ),
+        ):
+            unique_by_dir.setdefault(str(entry["sample_run_dir"]), entry)
+        unique_entries = list(unique_by_dir.values())
+        pair_order = {pair: index for index, pair in enumerate(pairs)}
+        group_priority = {
+            "A": 0,
+            "B": 1,
+            "C": 2,
+            "F": 3,
+            "pca_B": 4,
+            "D": 5,
+            "E": 6,
+            "pca_D": 7,
+        }
+
+        def entry_sort_key(entry: dict[str, Any]) -> tuple[Any, ...]:
+            return (
+                pair_order.get((int(entry["D"]), int(entry["seed"])), 99),
+                group_priority.get(str(entry["group"]), 99),
+                str(entry.get("flow_id")),
+                float(entry["variance"]),
+                -1.0 if entry["alpha"] is None else float(entry["alpha"]),
+                str(entry["sample_run_dir"]),
+            )
+
+        work_items: list[dict[str, Any]] = []
+        batch_groups: dict[tuple[Any, ...], list[dict[str, Any]]] = {}
+        for entry in unique_entries:
+            if entry["group"] in ("F", "E"):
+                if entry["group"] == "F":
+                    batch_key = (
+                        "F",
+                        int(entry["D"]),
+                        int(entry["seed"]),
+                        str(entry["flow_id"]),
+                        float(entry["variance"]),
+                    )
+                else:
+                    batch_key = (
+                        "E",
+                        int(entry["D"]),
+                        int(entry["seed"]),
+                        str(entry["flow_id"]),
+                        str(entry["cli_sig2_ref"]),
+                        str(entry["cli_match_mode"]),
+                    )
+                batch_groups.setdefault(batch_key, []).append(entry)
+            else:
+                work_items.append(
+                    {
+                        "kind": "single",
+                        "entries": [entry],
+                        "sort": entry_sort_key(entry),
+                    }
+                )
+        for entries in batch_groups.values():
+            entries.sort(
+                key=lambda item: -1.0 if item["alpha"] is None else float(item["alpha"])
+            )
+            work_items.append(
+                {
+                    "kind": "alphas",
+                    "entries": entries,
+                    "sort": entry_sort_key(entries[0]),
+                }
+            )
+        work_items.sort(key=lambda item: item["sort"])
+
+        accepted_sample_dirs: set[str] = set()
+        for item in work_items:
+            entries = item["entries"]
+            entry = entries[0]
+            dim = int(entry["D"])
+            seed = int(entry["seed"])
+            flow_id = str(entry["flow_id"])
+            codec_dir = codec_dirs.get((dim, seed))
+            if codec_dir is None or not flow_ok.get((dim, seed, flow_id), False):
+                continue
+            alphas_batch = (
+                [float(sub["alpha"]) for sub in entries]
+                if item["kind"] == "alphas"
+                else None
+            )
+            args = _sample_args_for(
+                entry,
+                codec_dir=codec_dir,
+                alphas_batch=alphas_batch,
+                png_max_images=int(training.get("png_max_images", 16)),
+            )
+            if item["kind"] == "single":
+                label = (
+                    f"{entry['group']}_D{dim}_seed{seed}_sig2_"
+                    f"{format_float(float(entry['variance']))}_split_{split_name}"
+                )
+            else:
+                label = (
+                    f"{entry['group']}_D{dim}_seed{seed}_sig2_"
+                    f"{format_float(float(entry['variance']))}_split_{split_name}"
+                )
+            code = _run_stage("sample", args, label)
+            if code == 0:
+                for sub in entries:
+                    accepted_sample_dirs.add(str(sub["sample_run_dir"]))
+
+        for entry in sorted(unique_entries, key=entry_sort_key):
+            sample_dir = Path(str(entry["sample_run_dir"]))
+            if str(sample_dir) not in accepted_sample_dirs:
+                continue
+            if not (sample_dir / "manifest.json").is_file():
+                continue
+            try:
+                sample_manifest = load_manifest(sample_dir)
+            except Exception:  # noqa: BLE001, S112 - localized by summary/check
+                continue
+            if sample_manifest.get("status") not in ("ok", "not_evaluable"):
+                continue
+            dim = int(entry["D"])
+            seed = int(entry["seed"])
+            group = str(entry["group"])
+            alpha_for_id = float(entry["alpha"]) if group in ("F", "E") else None
+            eval_id = make_full_eval_id(
+                dataset="mnist",
+                dim=dim,
+                seed=seed,
+                flow_id=str(entry["flow_id"]),
+                group=group,
+                alpha=alpha_for_id,
+                sample_seed=int(entry["sample_seed"]),
+                n_samples=int(entry["n_samples"]),
+                split=split_name,
+            )
+            eval_args = [
+                "evaluate",
+                "--run-dir",
+                str(sample_dir),
+                "--eval-id",
+                eval_id,
+                "--pr-k",
+                str(int(evaluation_cfg.get("pr_k", 3))),
+                "--chunk-size",
+                str(int(evaluation_cfg.get("chunk_size", 1024))),
+                "--batch-size",
+                str(int(evaluation_cfg.get("batch_size", 256))),
+                "--png-max-images",
+                str(int(training.get("png_max_images", 16))),
+                "--data-root",
+                data_root,
+                *_remote_args(),
+                reuse_flag,
+            ]
+            if extractor_dir_arg is not None:
+                eval_args.extend(["--extractor-dir", str(extractor_dir)])
+            else:
+                eval_args.extend(["--extractor-id", extractor_id])
+            if not bool(evaluation_cfg.get("memory_check", False)):
+                eval_args.append("--no-memory-check")
+            eval_label = (
+                f"{group}_D{dim}_seed{seed}_flow_{entry['flow_id']}_split_{split_name}"
+            )
+            _run_stage("evaluate", eval_args, eval_label)
+
+    _run_sampling_and_evaluation(val_plan, "val")
+    if evaluate_test:
+        test_plan = build_mnist_full_plan(
+            protocol,
+            geometry_by_pair=geometry_by_pair,
+            split="test",
+            pairs=pairs,
+            output_root=output_root,
+        )
+        _run_sampling_and_evaluation(test_plan, "test")
+
+    summary: dict[str, Any] | None = None
+    test_summary: dict[str, Any] | None = None
+    report_dir: Path | None = None
+    summary_anomalies: list[dict[str, Any]] = []
+    if not bool(options.get("skip_summary", False)) and num_workers == 1:
+        from .full_summary import default_full_report_tag, summarize_mnist_full
+
+        report_tag = options.get("report_tag") or default_full_report_tag(
+            "mnist", "val"
+        )
+        summary = summarize_mnist_full(
+            output_root,
+            analysis_root,
+            protocol=protocol,
+            split="val",
+            report_tag=report_tag,
+            png_max_images=int(training.get("png_max_images", 16)),
+        )
+        report_dir = Path(analysis_root) / str(report_tag)
+        summary_anomalies = list(summary.get("anomalies", []))
+        if evaluate_test:
+            test_tag = (
+                f"{report_tag}_test"
+                if options.get("report_tag")
+                else default_full_report_tag("mnist", "test")
+            )
+            test_summary = summarize_mnist_full(
+                output_root,
+                analysis_root,
+                protocol=protocol,
+                split="test",
+                report_tag=test_tag,
+                png_max_images=int(training.get("png_max_images", 16)),
+            )
+            summary_anomalies.extend(test_summary.get("anomalies", []))
+    elif num_workers > 1:
+        print(
+            "sharded mnist-full run skipped automatic summary; run "
+            "'summary --preset mnist-full' after all shards finish"
+        )
+
+    exit_code = 0 if not failures and not summary_anomalies else 1
+    mini_summary = summary or {
+        "rows": [],
+        "anomalies": [],
+        "not_evaluable": [],
+        "split": "val",
+    }
+    return {
+        "exit_code": exit_code,
+        "summary": mini_summary,
+        "test_summary": test_summary,
+        "report_dir": None if report_dir is None else str(report_dir),
+        "stage_failures": failures,
+        "protocol": protocol,
+        "dry_run": False,
+    }
