@@ -8,4 +8,4 @@
 | [验证损失和异常排序](fit-vs-ranking.png) | conditions.csv 中逐种子差值乘以 1,000。左图负值更好，右图正值更好 |
 | [分类别差值](class-deltas.png) | class_changes.csv 中的三种子差值均值。颜色越深，下降越多 |
 
-第一张图由训练工程的 seed_stability.py 生成。后两张为归档时补充的诊断图，无新增训练。使用 Matplotlib 3.10.9 和中文字体，从仓库根目录执行 `python -B extensions/image-ood/01-noise-variance/figures/plot.py` 可重新生成后两张图。图中各点为单次训练结果，无置信带。
+第一张图由训练工程的 seed_stability.py 生成。后两张为归档时补充的诊断图，无新增训练。使用 Matplotlib 3.10.9 和中文字体，从仓库根目录执行 `python -B experiments/image-ood/01-noise-variance/figures/plot.py` 可重新生成后两张图。图中各点为单次训练结果，无置信带。

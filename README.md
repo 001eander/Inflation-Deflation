@@ -38,7 +38,7 @@ Stiefel, SO(2)| 4 | 1 | stiefel | mixture
 
 To use the model for your data, you need to create a simulator (see [datasets](datasets)), and add it to [datasets/__init__.py](datasets/__init__.py). If you have problems with that, please don't hesitate to contact us. For the experiments on MNSIT, we used the original implementation of the [Manifold Flow](https://github.com/johannbrehmer/manifold-flow), see [MNIST](MNIST) for the necessary additions. Everything necessary to re-plot the figures from the paper can be found in [plotting](plotting).
 
-**Image experiments** · [CIFAR-10 and SVHN single-class detection](extensions/image-ood/README.md) covers 96 training runs with Real NVP and M-flow. [Read the illustrated report in Chinese](extensions/image-ood/image-ood.pdf).
+**Image experiments** · [CIFAR-10 and SVHN single-class detection](experiments/image-ood/README.md) covers 96 training runs with Real NVP and M-flow. [Read the illustrated report in Chinese](experiments/image-ood/image-ood.pdf).
 
 ### Training & Evaluation & Figures
 

@@ -15,7 +15,7 @@
 从仓库根目录执行以下命令，只需 Python 3.10 及以上版本，无需网络或 GPU。
 
 ```bash
-python -B -X utf8 extensions/image-ood/01-noise-variance/results/check.py
+python -B -X utf8 experiments/image-ood/01-noise-variance/results/check.py
 ```
 
 脚本核对清单、划分散列、逐轮验证最小值、九类宏平均、配对差及样本标准差，并逐条检查高斯方差 0.1 到 100 的汽车类曲线。合并 AUROC 使用逐模型表给出的数值做汇总。由原始分数重算排序及逐图相关系数需要另存的结果包。

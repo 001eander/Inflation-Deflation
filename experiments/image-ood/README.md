@@ -29,7 +29,7 @@
 在仓库根目录运行以下命令，需 Python 3.10 及以上版本，仅依赖标准库。
 
 ```bash
-python -B -X utf8 extensions/image-ood/check.py
+python -B -X utf8 experiments/image-ood/check.py
 ```
 
 脚本核对模型计数、对照复用、逐轮验证记录、逐类宏平均、配对差、跨种子标准差和计时。配对区间沿用归档的标准误。由逐图分数重新计算 AUROC 和标准误需要另存的原始结果包。训练工程、图像数据、逐图分数、模型权重及平台日志单独保管。
