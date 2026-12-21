@@ -130,6 +130,7 @@ def find_neighborhoods(
     sample_ids: Sequence[Any] | None = None,
     query_library_indices: Sequence[int] | None = None,
     exclude_self: bool = False,
+    index: Any | None = None,
 ) -> Neighborhoods:
     """Find the ``k`` nearest library points for every query point.
 
@@ -159,6 +160,10 @@ def find_neighborhoods(
         Enable identifier/row based self exclusion.  When true, either
         ``library_ids`` and ``query_ids`` or ``query_library_indices`` must be
         provided.
+    index:
+        Optional prebuilt :class:`scipy.spatial.cKDTree` over ``library`` (in
+        the same row order and coordinates).  When provided it is reused so a
+        latent bank can build its search index once instead of per query.
 
     Raises
     ------
@@ -220,20 +225,36 @@ def find_neighborhoods(
                     raw_index, (int, np.integer)
                 ):
                     raise TypeError("query_library_indices entries must be integers")
-                index = int(raw_index)
-                if index < -1 or index >= n_library:
+                mapped_index = int(raw_index)
+                if mapped_index < -1 or mapped_index >= n_library:
                     raise ValueError(
-                        f"query_library_indices entry {index} out of range "
+                        f"query_library_indices entry {mapped_index} out of range "
                         f"[-1, {n_library})"
                     )
-                excluded_indices[query_index] = None if index == -1 else index
+                excluded_indices[query_index] = (
+                    None if mapped_index == -1 else mapped_index
+                )
         else:
             raise ValueError(
                 "exclude_self=True requires library_ids/query_ids or "
                 "query_library_indices"
             )
 
-    tree = cKDTree(points)
+    if index is None:
+        tree = cKDTree(points)
+    else:
+        tree = index
+        if not hasattr(tree, "query") or int(getattr(tree, "n", -1)) != n_library:
+            raise ValueError(
+                "provided index does not match library size: expected "
+                f"{n_library} points"
+            )
+        tree_data = np.asarray(getattr(tree, "data", None))
+        if tree_data.shape != points.shape:
+            raise ValueError(
+                "provided index data shape does not match library: "
+                f"{tree_data.shape} vs {points.shape}"
+            )
     k_request = min(n_library, k + (1 if exclude_self else 0))
     distances, indices = tree.query(query_array, k=k_request)
     distances = np.asarray(distances, dtype=np.float64).reshape(n_queries, k_request)
@@ -586,6 +607,255 @@ def normal_space_angle_degrees(normal_basis: Any, reference_normals: Any) -> np.
     coeffs = np.einsum("mdk,md->mk", basis, unit_ref)
     cosine = np.linalg.norm(coeffs, axis=-1)
     return np.degrees(np.arccos(np.clip(cosine, 0.0, 1.0)))
+
+
+# ---------------------------------------------------------------------------
+# TwoNN global intrinsic dimension
+# ---------------------------------------------------------------------------
+
+
+ROUNDING_RULES: tuple[str, ...] = ("round", "floor", "ceil")
+
+
+@dataclass(frozen=True)
+class TwoNNResult:
+    """Global intrinsic-dimension estimate using the TwoNN estimator.
+
+    The estimator uses the ratio ``mu_i = r_{i,2} / r_{i,1}`` of the distances
+    to the two nearest *other* points and ``d = 1 / mean(log(mu_i))``.  Points
+    with ``r_{i,1} == 0`` (exact duplicate coordinates) have an undefined
+    ratio and are excluded from the primary estimate; a second estimate on
+    deduplicated coordinates and deterministic bootstrap stability quantify
+    their effect.  When the rounded dimension reaches the ambient dimension
+    (or no valid ratio exists) the result is marked ``not_evaluable`` because
+    there is no nonzero normal space.
+    """
+
+    ambient_dim: int
+    n_samples: int
+    rounding_rule: str
+    n_unique_coordinates: int
+    duplicate_count: int
+    duplicate_fraction: float
+    n_valid_ratios: int
+    d_est: float | None
+    d_est_deduplicated: float | None
+    n_valid_ratios_deduplicated: int
+    duplicate_effect: float | None
+    bootstrap_std: float | None
+    bootstrap_ci_low: float | None
+    bootstrap_ci_high: float | None
+    bootstrap_replicates: int
+    bootstrap_seed: int
+    d_used: int | None
+    relative_codimension: float | None
+    relative_codimension_est: float | None
+    status: str
+    reason: str
+    has_normal_space: bool
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "estimator": "twonn",
+            "ambient_dim": int(self.ambient_dim),
+            "n_samples": int(self.n_samples),
+            "rounding_rule": self.rounding_rule,
+            "n_unique_coordinates": int(self.n_unique_coordinates),
+            "duplicate_count": int(self.duplicate_count),
+            "duplicate_fraction": float(self.duplicate_fraction),
+            "n_valid_ratios": int(self.n_valid_ratios),
+            "d_est": self.d_est,
+            "d_est_deduplicated": self.d_est_deduplicated,
+            "n_valid_ratios_deduplicated": int(self.n_valid_ratios_deduplicated),
+            "duplicate_effect": self.duplicate_effect,
+            "bootstrap_std": self.bootstrap_std,
+            "bootstrap_ci_low": self.bootstrap_ci_low,
+            "bootstrap_ci_high": self.bootstrap_ci_high,
+            "bootstrap_replicates": int(self.bootstrap_replicates),
+            "bootstrap_seed": int(self.bootstrap_seed),
+            "d_used": self.d_used,
+            "relative_codimension": self.relative_codimension,
+            "relative_codimension_est": self.relative_codimension_est,
+            "status": self.status,
+            "reason": self.reason,
+            "has_normal_space": bool(self.has_normal_space),
+        }
+
+
+def _twonn_log_ratios(points: np.ndarray) -> np.ndarray:
+    """Return finite ``log(r2 / r1)`` values for points with two neighbors."""
+    n_points = int(points.shape[0])
+    if n_points < 3:
+        return np.zeros(0, dtype=np.float64)
+    tree = cKDTree(points)
+    k_query = min(n_points, 4)
+    distances, indices = tree.query(points, k=k_query)
+    distances = np.asarray(distances, dtype=np.float64).reshape(n_points, k_query)
+    indices = np.asarray(indices, dtype=np.int64).reshape(n_points, k_query)
+    logs: list[float] = []
+    for row in range(n_points):
+        keep = indices[row] != row
+        others = distances[row][keep]
+        if others.size < 2:
+            continue
+        r1 = float(others[0])
+        r2 = float(others[1])
+        if not (np.isfinite(r1) and np.isfinite(r2)):
+            continue
+        if r1 <= 0.0 or r2 < r1:
+            continue
+        # r2 == r1 (exact distance tie) is a valid log-ratio of zero.
+        logs.append(float(np.log(r2) - np.log(r1)))
+    return np.asarray(logs, dtype=np.float64)
+
+
+def _twonn_dimension_from_logs(log_ratios: np.ndarray) -> float | None:
+    if log_ratios.size == 0:
+        return None
+    total = float(np.sum(log_ratios))
+    if not np.isfinite(total) or total <= 0.0:
+        return None
+    estimate = float(log_ratios.size) / total
+    if not np.isfinite(estimate) or estimate <= 0.0:
+        return None
+    return estimate
+
+
+def _round_dimension(value: float, rule: str) -> int:
+    if rule == "round":
+        return int(np.floor(value + 0.5))
+    if rule == "floor":
+        return int(np.floor(value))
+    if rule == "ceil":
+        return int(np.ceil(value))
+    raise ValueError(f"unknown rounding rule: {rule!r}")
+
+
+def estimate_twonn(
+    points: Any,
+    *,
+    rounding_rule: str = "round",
+    bootstrap: int = 200,
+    seed: int = 0,
+) -> TwoNNResult:
+    """Estimate the global intrinsic dimension with TwoNN.
+
+    Parameters
+    ----------
+    points:
+        ``(N, D)`` finite finite array of samples in ambient dimension ``D``.
+    rounding_rule:
+        How to turn the continuous ``d_est`` into the integer tangent
+        dimension ``d_used``: ``"round"`` (default, half-up via floor(x+0.5)),
+        ``"floor"`` or ``"ceil"``.
+    bootstrap:
+        Number of deterministic bootstrap resamples of the neighbor log-ratios
+        used for the stability standard deviation and 95% interval.  ``0``
+        disables the bootstrap.
+    seed:
+        Seed for the deterministic bootstrap.
+    """
+    if not isinstance(rounding_rule, str) or rounding_rule not in ROUNDING_RULES:
+        raise ValueError(
+            f"unknown rounding rule: {rounding_rule!r}; expected one of "
+            f"{ROUNDING_RULES}"
+        )
+    if isinstance(bootstrap, bool) or not isinstance(bootstrap, (int, np.integer)):
+        raise TypeError(f"bootstrap must be a non-negative integer, got {bootstrap!r}")
+    bootstrap_count = int(bootstrap)
+    if bootstrap_count < 0:
+        raise ValueError(f"bootstrap must be non-negative, got {bootstrap}")
+    array = _as_matrix(points, "points")
+    n_samples, ambient_dim = array.shape
+
+    unique_rows, counts = np.unique(array, axis=0, return_counts=True)
+    n_unique = int(unique_rows.shape[0])
+    duplicate_count = int(np.sum(counts[counts > 1]))
+    duplicate_fraction = float(duplicate_count) / float(n_samples)
+
+    log_ratios = _twonn_log_ratios(array)
+    n_valid = int(log_ratios.size)
+    d_est = _twonn_dimension_from_logs(log_ratios)
+
+    unique_log_ratios = _twonn_log_ratios(unique_rows)
+    n_valid_unique = int(unique_log_ratios.size)
+    d_est_deduplicated = _twonn_dimension_from_logs(unique_log_ratios)
+    duplicate_effect: float | None = None
+    if duplicate_count > 0 and d_est is not None and d_est_deduplicated is not None:
+        duplicate_effect = float(d_est - d_est_deduplicated)
+
+    bootstrap_std: float | None = None
+    bootstrap_ci_low: float | None = None
+    bootstrap_ci_high: float | None = None
+    if bootstrap_count > 0 and n_valid > 0:
+        rng = np.random.default_rng(int(seed))
+        draws: list[float] = []
+        for _ in range(bootstrap_count):
+            indices = rng.integers(0, n_valid, size=n_valid)
+            estimate = _twonn_dimension_from_logs(log_ratios[indices])
+            if estimate is not None:
+                draws.append(estimate)
+        if len(draws) >= 2:
+            samples = np.asarray(draws, dtype=np.float64)
+            bootstrap_std = float(np.std(samples, ddof=1))
+            bootstrap_ci_low = float(np.quantile(samples, 0.025))
+            bootstrap_ci_high = float(np.quantile(samples, 0.975))
+        elif len(draws) == 1:
+            bootstrap_std = 0.0
+            bootstrap_ci_low = float(draws[0])
+            bootstrap_ci_high = float(draws[0])
+
+    if n_samples < 3:
+        status = "not_evaluable"
+        reason = "insufficient_samples"
+    elif n_valid == 0 or d_est is None:
+        status = "not_evaluable"
+        reason = "no_valid_ratios"
+    else:
+        status = "ok"
+        reason = ""
+
+    d_used: int | None = None
+    relative_codimension: float | None = None
+    relative_codimension_est: float | None = None
+    if d_est is not None:
+        relative_codimension_est = float(ambient_dim - d_est) / float(ambient_dim)
+    if status == "ok" and d_est is not None:
+        d_used = _round_dimension(d_est, rounding_rule)
+        relative_codimension = float(ambient_dim - d_used) / float(ambient_dim)
+        if d_used < 1:
+            status = "not_evaluable"
+            reason = "degenerate_intrinsic_dim"
+        elif d_used >= ambient_dim:
+            status = "not_evaluable"
+            reason = "d_used_ge_D_no_normal_space"
+    has_normal_space = bool(
+        status == "ok" and d_used is not None and d_used < ambient_dim
+    )
+    return TwoNNResult(
+        ambient_dim=int(ambient_dim),
+        n_samples=int(n_samples),
+        rounding_rule=rounding_rule,
+        n_unique_coordinates=n_unique,
+        duplicate_count=duplicate_count,
+        duplicate_fraction=duplicate_fraction,
+        n_valid_ratios=n_valid,
+        d_est=d_est,
+        d_est_deduplicated=d_est_deduplicated,
+        n_valid_ratios_deduplicated=n_valid_unique,
+        duplicate_effect=duplicate_effect,
+        bootstrap_std=bootstrap_std,
+        bootstrap_ci_low=bootstrap_ci_low,
+        bootstrap_ci_high=bootstrap_ci_high,
+        bootstrap_replicates=bootstrap_count,
+        bootstrap_seed=int(seed),
+        d_used=d_used,
+        relative_codimension=relative_codimension,
+        relative_codimension_est=relative_codimension_est,
+        status=status,
+        reason=reason,
+        has_normal_space=has_normal_space,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -957,13 +1227,16 @@ def estimate_multiscale_geometry(
 
 __all__ = [
     "RELIABILITY_REASONS",
+    "ROUNDING_RULES",
     "LocalPCA",
     "MultiScaleGeometry",
     "Neighborhoods",
     "ReliabilityReport",
     "ScaleGeometry",
+    "TwoNNResult",
     "assess_reliability",
     "estimate_multiscale_geometry",
+    "estimate_twonn",
     "find_neighborhoods",
     "local_pca",
     "normal_angle_degrees",
