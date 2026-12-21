@@ -1,0 +1,56 @@
+{
+  "selected_deg": 20,
+  "eligible": [
+    10,
+    20
+  ],
+  "recall_target": 0.99,
+  "calibration_sha256": "d6619b01e9456eb9eaf87606ac8745a1864817d5162e6227942cc84c836368d5",
+  "hashes": {
+    "run.py": "1527c57d25c065740b2eb95ff3608d6fd2e80225cadc98fe82a48a51ad387c5a",
+    "protocol.json": "61e0c085dfdc6101d97d90676302490d8e089458768a704c78f852ccd6a98551",
+    "sampler.py": "62c846588a81552c1411bf8fa165fe225cbc55d72373fc82363a9e8bbb9c9372"
+  },
+  "calibration": [
+    {
+      "threshold": 10,
+      "flags": 175409,
+      "tp": 98325,
+      "fn": 305,
+      "precision": 0.5605470642897457,
+      "recall": 0.9969076345939369
+    },
+    {
+      "threshold": 20,
+      "flags": 134560,
+      "tp": 98057,
+      "fn": 573,
+      "precision": 0.728723246135553,
+      "recall": 0.9941904085977897
+    },
+    {
+      "threshold": 30,
+      "flags": 117654,
+      "tp": 97526,
+      "fn": 1104,
+      "precision": 0.8289220935964778,
+      "recall": 0.9888066511203488
+    },
+    {
+      "threshold": 40,
+      "flags": 105365,
+      "tp": 95831,
+      "fn": 2799,
+      "precision": 0.9095145446780241,
+      "recall": 0.9716212105850147
+    },
+    {
+      "threshold": 50,
+      "flags": 93486,
+      "tp": 90292,
+      "fn": 8338,
+      "precision": 0.9658344564961598,
+      "recall": 0.9154618270303153
+    }
+  ]
+}

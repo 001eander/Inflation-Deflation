@@ -1,0 +1,44 @@
+{
+  "mode": "formal",
+  "steps": 49999,
+  "grid": 500,
+  "checkpoint_every": 1000,
+  "dataset": "sphere",
+  "distribution": "correlated",
+  "model": {
+    "data_dim": 3,
+    "n_hidden": 6,
+    "hidden_dim": 210
+  },
+  "optim": {
+    "lr": 0.1,
+    "lr_decay": 0.5,
+    "lr_patience": 2000
+  },
+  "batch_size": 200,
+  "variance": 0.001,
+  "eval_batch": 256,
+  "upstream": "f2158f86f798e49c88808a0043b069169e266661",
+  "code_sha256": "29b402fb74596f7d06638b35b7e96d47e6094357f08f619c1539184890781cd7",
+  "python": "3.10.16",
+  "numpy": "1.23.5",
+  "torch": "2.7.0+cu128",
+  "device": "cuda:0",
+  "hardware": "NVIDIA GeForce RTX 4090",
+  "threads": 4,
+  "selection": "final",
+  "grid_type": "midpoint",
+  "scheduler": "A:ReduceLROnPlateau;B,C:replay_A_before_update",
+  "experiment": "time",
+  "start_variance": 0.01,
+  "eval_steps": [
+    25000,
+    30000,
+    40000,
+    49999
+  ],
+  "direction_sha256": "dab76ef638008b763bebc2a2007c56e13e7d1cfa1b83b4e7b434e1dbef7c9128",
+  "shuffle_offset": 300000,
+  "trainer_sha256": "719ea8e62da07ad96c44a4fa3dbf3ed900946233cfbe7a2d86525a204b29832d",
+  "cuda_runtime": "12.8"
+}

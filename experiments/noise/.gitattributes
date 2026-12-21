@@ -1,0 +1,11 @@
+# 说明文档统一使用 LF 换行。
+*.md text eol=lf
+
+# 图片按二进制保存，结果表和实验配置保留原始换行。
+*.png binary
+*.csv -text whitespace=cr-at-eol
+*.json -text
+
+# Git 配置文件统一使用 LF 换行。
+.gitattributes text eol=lf
+.gitignore text eol=lf
