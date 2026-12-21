@@ -1,9 +1,10 @@
-"""MNIST A–C pilot orchestration and strictly read-only summary generation.
+"""MNIST/CIFAR-10 A–C pilot orchestration and strictly read-only summaries.
 
-``run_mnist_pilot`` drives the existing CLI stages (extractor, codec, flows,
-sampling, evaluation) through the same public commands and then writes a
-read-only summary with paired A/B/C grids, a validation metric table and a
-deterministic recommendation.
+``run_mnist_pilot`` and ``run_cifar10_pilot`` drive the existing CLI stages
+(codec, fixed extractor, flows, sampling, evaluation) through the same public
+commands and then write a read-only summary with paired A/B/C grids, a
+validation metric table, protocol/preprocessing records, generation-cost
+estimates and a deterministic recommendation.
 
 ``summarize_pilot`` only reads the diagnostics output tree and writes its
 report under ``analysis_root``; it never trains models or modifies training
@@ -35,6 +36,7 @@ from .common import (
     format_float,
     sanitize_token,
 )
+from .data import DEFAULT_DATA_ROOT
 from .flows import default_flow_id, normalize_dataset_name
 from .metrics import MetricError, validate_metric_values
 from .sampling import (
@@ -45,7 +47,9 @@ from .sampling import (
 )
 
 PRESET_MNIST_PILOT = "mnist-pilot"
+PRESET_CIFAR10_PILOT = "cifar10-pilot"
 MNIST_PILOT_VARIANCES: tuple[float, ...] = (0.0, 1e-4, 1e-3, 1e-2, 1e-1)
+CIFAR10_PILOT_VARIANCES: tuple[float, ...] = (0.0, 1e-4, 1e-3, 1e-2, 1e-1)
 _GROUP_ORDER = {"A": 0, "B": 1, "C": 2}
 
 SUMMARY_CSV_COLUMNS: tuple[str, ...] = (
@@ -83,6 +87,9 @@ SUMMARY_CSV_COLUMNS: tuple[str, ...] = (
     "base_batch_id",
     "base_batch_sha256",
     "y_batch_id",
+    "extractor_weights_sha256",
+    "fid",
+    "reconstruction_fid",
 )
 
 NLL_POLICY: dict[str, Any] = {
@@ -719,12 +726,27 @@ def _build_rows(
                 )
             ),
             "frechet_distance": metric_values["frechet_distance"],
+            "fid": metric_values["frechet_distance"],
             "precision": metric_values["precision"],
             "recall": metric_values["recall"],
             "coverage": metric_values["coverage"],
             "reconstruction_frechet_distance": metric_values[
                 "reconstruction_frechet_distance"
             ],
+            "reconstruction_fid": metric_values["reconstruction_frechet_distance"],
+            "extractor_weights_sha256": (
+                metrics.get("extractor_weights_sha256")
+                or (
+                    eval_rec["manifest"].get("extractor_weights_sha256")
+                    if eval_rec is not None
+                    else None
+                )
+            ),
+            "extractor_preprocessing": (
+                metrics.get("extractor_preprocessing") or metrics.get("preprocessing")
+            ),
+            "pr_k": metrics.get("pr_k"),
+            "generated_shape": metrics.get("generated_shape"),
             "n_samples": int(record["n_samples"]),
             "n_reference_samples": (
                 int(metrics["n_reference_samples"])
@@ -1134,9 +1156,11 @@ def _build_recommendation(
     recommended_n = int(pilot_n * multiplier)
     timings = best_row["timings"]
     per_sample_seconds = 0.0
+    timing_key = "sampling_pipeline_s"
     for key in ("sampling_pipeline_s", "e2e_s"):
         value = _finite_float_or_none(timings.get(key))
         if value is not None and value >= 0.0:
+            timing_key = key
             per_sample_seconds = float(value) / float(pilot_n)
             if per_sample_seconds > 0.0:
                 break
@@ -1193,6 +1217,7 @@ def _build_recommendation(
             "estimated_seconds_per_sample": per_sample_seconds,
             "estimated_sampling_seconds": estimated_seconds,
             "basis": size_reason,
+            "timing_key": timing_key,
         },
         "variance_summary": variance_summary,
         "negative_results": negative_results,
@@ -1215,6 +1240,134 @@ def _sort_anomalies(anomalies: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [unique[key] for key in sorted(unique)]
 
 
+def _unique_row_values(rows: list[dict[str, Any]], key: str) -> Any:
+    unique: dict[str, Any] = {}
+    for row in rows:
+        value = row.get(key)
+        if value is None:
+            continue
+        token = (
+            json.dumps(value, sort_keys=True) if isinstance(value, dict) else str(value)
+        )
+        unique.setdefault(token, value)
+    values = [unique[token] for token in sorted(unique)]
+    if not values:
+        return None
+    return values[0] if len(values) == 1 else values
+
+
+def _build_protocol(
+    rows: list[dict[str, Any]], *, dataset: str, split: str
+) -> dict[str, Any]:
+    n_reference = _unique_row_values(rows, "n_reference_samples")
+    pr_k = _unique_row_values(rows, "pr_k")
+    return {
+        "dataset": dataset,
+        "split": str(split),
+        "split_role": (
+            "validation split used for variance/group selection and cost "
+            "estimation; test split reserved for final evaluation"
+        ),
+        "reference_split": str(split),
+        "reference_set": "held-out real split images",
+        "reference_convention": (
+            "same preprocessing applied to real reference, reconstructed and "
+            "generated images; reference count recorded per evaluation"
+        ),
+        "n_reference_samples": n_reference,
+        "test_reserved_for_final": True,
+        "extractor_id": _unique_row_values(rows, "extractor_id"),
+        "extractor_version": _unique_row_values(rows, "extractor_version"),
+        "extractor_weights_sha256": _unique_row_values(
+            rows, "extractor_weights_sha256"
+        ),
+        "preprocessing": _unique_row_values(rows, "extractor_preprocessing"),
+        "cross_dataset_metric_comparison": False,
+        "metric_interpretation": (
+            "MNIST and CIFAR-10 use different fixed extractors; metrics are "
+            "interpreted separately within each dataset and never compared "
+            "across datasets."
+        ),
+        "pr_k": pr_k,
+        "metric_fields": [
+            "frechet_distance",
+            "precision",
+            "recall",
+            "coverage",
+            "reconstruction_frechet_distance",
+        ],
+        "metric_aliases": {
+            "fid": "frechet_distance",
+            "reconstruction_fid": "reconstruction_frechet_distance",
+        },
+    }
+
+
+def _build_validation_selection_basis(
+    rows: list[dict[str, Any]], *, dataset: str, split: str
+) -> dict[str, Any]:
+    variances = sorted({float(row["variance"]) for row in rows})
+    groups = sorted({str(row["group"]) for row in rows})
+    n_samples = _unique_row_values(rows, "n_samples")
+    n_reference = _unique_row_values(rows, "n_reference_samples")
+    return {
+        "dataset": dataset,
+        "split": str(split),
+        "purpose": (
+            "Validation split selects variance/group and estimates generation "
+            "cost; test split is reserved for final comparison."
+        ),
+        "primary_metric": "frechet_distance",
+        "lower_is_better": [
+            "frechet_distance",
+            "fid",
+            "reconstruction_frechet_distance",
+            "reconstruction_fid",
+        ],
+        "diversity_metric": "recall",
+        "diversity_alias": "coverage",
+        "variances_tested": variances,
+        "groups": groups,
+        "n_samples": n_samples,
+        "n_reference_samples": n_reference,
+        "preprocessing_convention": (
+            "fixed in extractor meta.json; CIFAR-10 uses deterministic "
+            "clip->rint->uint8 before fixed Inception-v3 features"
+            if dataset == "cifar10"
+            else "fixed MNIST CNN preprocessing in extractor meta.json"
+        ),
+        "reference_set_convention": (
+            "held-out split images; val for pilot/selection, test reserved"
+        ),
+        "formal_comparison_note": (
+            "Formal comparisons fix extractor version/weights, preprocessing, "
+            "reference split and sample count; recommended sample size is "
+            "reported in recommended_sample_size."
+        ),
+    }
+
+
+def _build_generation_cost_estimate(
+    recommendation: dict[str, Any],
+) -> dict[str, Any]:
+    recommended = recommendation.get("recommended_sample_size")
+    if not isinstance(recommended, dict):
+        recommended = {}
+    return {
+        "pilot_n_samples": recommended.get("pilot_n_samples"),
+        "multiplier": recommended.get("multiplier"),
+        "recommended_n_samples": recommended.get("recommended_n_samples"),
+        "estimated_seconds_per_sample": recommended.get("estimated_seconds_per_sample"),
+        "estimated_sampling_seconds": recommended.get("estimated_sampling_seconds"),
+        "basis": recommended.get("timing_key") or "sampling_pipeline_s",
+        "size_basis": recommended.get("basis"),
+        "note": (
+            "Estimated from measured pilot sampling timings divided by pilot "
+            "sample count and scaled to the recommended formal sample size."
+        ),
+    }
+
+
 def collect_pilot_summary(
     output_root: Path | str,
     *,
@@ -1222,6 +1375,7 @@ def collect_pilot_summary(
     latent_dim: int = 32,
     seed: int = 0,
     split: str = "val",
+    preset: str | None = None,
 ) -> dict[str, Any]:
     """Collect pilot flow/sample/evaluation records without writing anything."""
     normalized_dataset = normalize_dataset_name(dataset)
@@ -1298,9 +1452,14 @@ def collect_pilot_summary(
                 reason="row metrics are missing or non-finite",
             )
     anomalies = _sort_anomalies(anomalies)
+    if preset is None:
+        preset = {
+            "mnist": PRESET_MNIST_PILOT,
+            "cifar10": PRESET_CIFAR10_PILOT,
+        }.get(normalized_dataset, f"{normalized_dataset}-pilot")
     return {
         "schema_version": 1,
-        "preset": PRESET_MNIST_PILOT,
+        "preset": str(preset),
         "dataset": normalized_dataset,
         "D": int(latent_dim),
         "seed": int(seed),
@@ -1308,6 +1467,10 @@ def collect_pilot_summary(
         "rows": rows,
         "anomalies": anomalies,
         "nll_policy": dict(NLL_POLICY),
+        "protocol": _build_protocol(rows, dataset=normalized_dataset, split=str(split)),
+        "validation_selection_basis": _build_validation_selection_basis(
+            rows, dataset=normalized_dataset, split=str(split)
+        ),
     }
 
 
@@ -1321,6 +1484,7 @@ def summarize_pilot(
     split: str = "val",
     report_tag: str | None = None,
     png_max_images: int = 16,
+    preset: str | None = None,
 ) -> dict[str, Any]:
     """Read-only summary: build tables/grids and write them under analysis_root."""
     normalized_dataset = normalize_dataset_name(dataset)
@@ -1334,6 +1498,7 @@ def summarize_pilot(
         latent_dim=int(latent_dim),
         seed=int(seed),
         split=split,
+        preset=preset,
     )
     summary["output_root"] = str(Path(output_root))
     summary["report_tag"] = tag
@@ -1348,6 +1513,9 @@ def summarize_pilot(
     summary["paired_grids"] = paired_grids
     summary["recommendation"] = _build_recommendation(
         summary["rows"], summary["anomalies"]
+    )
+    summary["generation_cost_estimate"] = _build_generation_cost_estimate(
+        summary["recommendation"]
     )
     summary["variances"] = sorted({float(row["variance"]) for row in summary["rows"]})
     report_dir.mkdir(parents=True, exist_ok=True)
@@ -1372,13 +1540,16 @@ def summarize_pilot(
                 "evaluation_status": row.get("evaluation_status"),
                 "extractor_id": row.get("extractor_id"),
                 "extractor_version": row.get("extractor_version"),
+                "extractor_weights_sha256": row.get("extractor_weights_sha256"),
                 "frechet_distance": row.get("frechet_distance"),
+                "fid": row.get("fid"),
                 "precision": row.get("precision"),
                 "recall": row.get("recall"),
                 "coverage": row.get("coverage"),
                 "reconstruction_frechet_distance": row.get(
                     "reconstruction_frechet_distance"
                 ),
+                "reconstruction_fid": row.get("reconstruction_fid"),
                 "n_samples": row.get("n_samples"),
                 "n_reference_samples": row.get("n_reference_samples"),
                 "train_s": timings.get("train_s"),
@@ -1412,15 +1583,23 @@ def _append_reuse_flags(args: list[str], *, force: bool) -> list[str]:
     return [*args, "--force" if force else "--skip-existing"]
 
 
-def run_mnist_pilot(options: dict[str, Any]) -> dict[str, Any]:
-    """Run the MNIST A–C pilot stages and write a read-only summary."""
+def _run_abc_pilot(
+    options: dict[str, Any], *, dataset: str, preset: str
+) -> dict[str, Any]:
+    """Run one A–C pilot stage graph for MNIST or CIFAR-10."""
     from .cli import main as cli_main
 
-    dataset = normalize_dataset_name(options.get("dataset", "mnist"))
-    if dataset != "mnist":
-        raise ExperimentError(
-            f"preset '{PRESET_MNIST_PILOT}' supports dataset='mnist' only, got {dataset!r}"
-        )
+    dataset = normalize_dataset_name(dataset)
+    if dataset not in ("mnist", "cifar10"):
+        raise ExperimentError(f"unsupported pilot dataset: {dataset!r}")
+    requested_dataset = options.get("dataset")
+    if requested_dataset is not None:
+        requested_name = normalize_dataset_name(requested_dataset)
+        if requested_name != dataset:
+            raise ExperimentError(
+                f"preset '{preset}' supports dataset={dataset!r} only, "
+                f"got {requested_dataset!r}"
+            )
     latent_dim = int(options.get("latent_dim", 32))
     seed = int(options.get("seed", 0))
     variances = parse_variances(options.get("variances"))
@@ -1443,8 +1622,11 @@ def run_mnist_pilot(options: dict[str, Any]) -> dict[str, Any]:
     )
     split_seed = int(options.get("split_seed", 1224))
     val_fraction = float(options.get("val_fraction", 0.1))
-    data_root = str(options.get("data_root"))
-    extractor_id = str(options.get("extractor_id", "mnist_cnn_v1"))
+    data_root = str(options.get("data_root") or DEFAULT_DATA_ROOT)
+    default_extractor_id = (
+        "mnist_cnn_v1" if dataset == "mnist" else "cifar10_inception_v3"
+    )
+    extractor_id = str(options.get("extractor_id") or default_extractor_id)
     extractor_dir_arg = options.get("extractor_dir")
     codec_dir_arg = options.get("codec_dir")
     failures: list[dict[str, Any]] = []
@@ -1474,35 +1656,49 @@ def run_mnist_pilot(options: dict[str, Any]) -> dict[str, Any]:
                 f"extractor directory does not exist: {extractor_dir}"
             )
     else:
-        extractor_args = [
-            "prepare-extractor",
-            "--dataset",
-            "mnist",
-            "--name",
-            extractor_id,
-            "--seed",
-            str(seed),
-            "--split-seed",
-            str(split_seed),
-            "--val-fraction",
-            str(val_fraction),
-            "--data-root",
-            data_root,
-            "--epochs",
-            str(int(options.get("extractor_epochs", 10))),
-            "--batch-size",
-            str(int(options.get("extractor_batch_size", 128))),
-            "--learning-rate",
-            str(float(options.get("extractor_learning_rate", 1e-3))),
-            *_common_remote_args(),
-        ]
-        for flag, key in (
-            ("--max-train-samples", "max_train_samples"),
-            ("--max-val-samples", "max_val_samples"),
-            ("--max-test-samples", "max_test_samples"),
-        ):
-            if options.get(key) is not None:
-                extractor_args.extend([flag, str(int(options[key]))])
+        if dataset == "mnist":
+            extractor_args = [
+                "prepare-extractor",
+                "--dataset",
+                "mnist",
+                "--name",
+                extractor_id,
+                "--seed",
+                str(seed),
+                "--split-seed",
+                str(split_seed),
+                "--val-fraction",
+                str(val_fraction),
+                "--data-root",
+                data_root,
+                "--epochs",
+                str(int(options.get("extractor_epochs", 10))),
+                "--batch-size",
+                str(int(options.get("extractor_batch_size", 128))),
+                "--learning-rate",
+                str(float(options.get("extractor_learning_rate", 1e-3))),
+                *_common_remote_args(),
+            ]
+            for flag, key in (
+                ("--max-train-samples", "max_train_samples"),
+                ("--max-val-samples", "max_val_samples"),
+                ("--max-test-samples", "max_test_samples"),
+            ):
+                if options.get(key) is not None:
+                    extractor_args.extend([flag, str(int(options[key]))])
+        else:
+            extractor_args = [
+                "prepare-extractor",
+                "--dataset",
+                dataset,
+                "--name",
+                extractor_id,
+                *_common_remote_args(),
+            ]
+            if options.get("inception_weights") is not None:
+                extractor_args.extend(
+                    ["--inception-weights", str(options["inception_weights"])]
+                )
         extractor_args = _append_reuse_flags(extractor_args, force=force)
         if _run_stage("extractor", extractor_args, "extractor") != 0:
             raise ExperimentError(
@@ -1519,7 +1715,7 @@ def run_mnist_pilot(options: dict[str, Any]) -> dict[str, Any]:
         codec_args = [
             "train-codec",
             "--dataset",
-            "mnist",
+            dataset,
             "--latent-dim",
             str(latent_dim),
             "--seed",
@@ -1550,15 +1746,16 @@ def run_mnist_pilot(options: dict[str, Any]) -> dict[str, Any]:
         codec_args = _append_reuse_flags(codec_args, force=force)
         if _run_stage("codec", codec_args, "codec") != 0:
             raise ExperimentError(
-                f"pilot codec stage failed; see {layout.codec_dir('mnist', latent_dim, seed)}"
+                f"pilot codec stage failed; see "
+                f"{layout.codec_dir(dataset, latent_dim, seed)}"
             )
-        codec_dir = layout.codec_dir("mnist", latent_dim, seed)
+        codec_dir = layout.codec_dir(dataset, latent_dim, seed)
 
     # 3. Flows: A once; one IID flow per positive variance; sigma2=0 reuses A.
     flow_common = [
         "train-flow",
         "--dataset",
-        "mnist",
+        dataset,
         "--latent-dim",
         str(latent_dim),
         "--seed",
@@ -1589,7 +1786,7 @@ def run_mnist_pilot(options: dict[str, Any]) -> dict[str, Any]:
         flow_common.extend(["--noise-seed", str(int(options["noise_seed"]))])
     flow_common = _append_reuse_flags(flow_common, force=force)
 
-    flow_a_id = default_flow_id("mnist", latent_dim, seed)
+    flow_a_id = default_flow_id(dataset, latent_dim, seed)
     flow_status: dict[str, int] = {}
     flow_status[flow_a_id] = _run_stage(
         "flow", [*flow_common, "--inflation", "none"], f"A_seed{seed}"
@@ -1597,7 +1794,7 @@ def run_mnist_pilot(options: dict[str, Any]) -> dict[str, Any]:
     positive_variances = [value for value in variances if value > 0.0]
     for variance in positive_variances:
         flow_id = default_flow_id(
-            "mnist", latent_dim, seed, inflation="iid", sig2=variance
+            dataset, latent_dim, seed, inflation="iid", sig2=variance
         )
         flow_status[flow_id] = _run_stage(
             "flow",
@@ -1609,7 +1806,7 @@ def run_mnist_pilot(options: dict[str, Any]) -> dict[str, Any]:
     sample_common = [
         "sample",
         "--dataset",
-        "mnist",
+        dataset,
         "--latent-dim",
         str(latent_dim),
         "--seed",
@@ -1632,7 +1829,7 @@ def run_mnist_pilot(options: dict[str, Any]) -> dict[str, Any]:
     base_batch_id = make_base_batch_id(latent_dim, n_samples, sample_seed)
 
     sample_ok: dict[tuple[str, float], bool] = {}
-    A_flow_dir = layout.flow_dir("mnist", latent_dim, seed, flow_a_id)
+    A_flow_dir = layout.flow_dir(dataset, latent_dim, seed, flow_a_id)
     if flow_status.get(flow_a_id, 1) == 0:
         code = _run_stage(
             "sample",
@@ -1651,9 +1848,9 @@ def run_mnist_pilot(options: dict[str, Any]) -> dict[str, Any]:
 
     for variance in positive_variances:
         flow_id = default_flow_id(
-            "mnist", latent_dim, seed, inflation="iid", sig2=variance
+            dataset, latent_dim, seed, inflation="iid", sig2=variance
         )
-        flow_dir = layout.flow_dir("mnist", latent_dim, seed, flow_id)
+        flow_dir = layout.flow_dir(dataset, latent_dim, seed, flow_id)
         if flow_status.get(flow_id, 1) != 0:
             sample_ok[("B", variance)] = False
             sample_ok[("C", variance)] = False
@@ -1682,13 +1879,13 @@ def run_mnist_pilot(options: dict[str, Any]) -> dict[str, Any]:
             flow_a_id
             if group == "A"
             else default_flow_id(
-                "mnist", latent_dim, seed, inflation="iid", sig2=variance
+                dataset, latent_dim, seed, inflation="iid", sig2=variance
             )
         )
         y_batch_id = make_y_batch_id(flow_id, base_batch_id)
         artifact_id = make_sample_artifact_id(group, split)
         return layout.sample_dir(
-            "mnist", latent_dim, seed, flow_id, y_batch_id, artifact_id
+            dataset, latent_dim, seed, flow_id, y_batch_id, artifact_id
         )
 
     eval_common = [
@@ -1735,12 +1932,13 @@ def run_mnist_pilot(options: dict[str, Any]) -> dict[str, Any]:
     summary = summarize_pilot(
         output_root,
         analysis_root,
-        dataset="mnist",
+        dataset=dataset,
         latent_dim=latent_dim,
         seed=seed,
         split=split,
         report_tag=options.get("report_tag"),
         png_max_images=int(options.get("png_max_images", 16)),
+        preset=preset,
     )
     tag = summary["report_tag"]
     exit_code = 0 if not failures and not summary.get("anomalies") else 1
@@ -1750,3 +1948,25 @@ def run_mnist_pilot(options: dict[str, Any]) -> dict[str, Any]:
         "report_dir": str(Path(analysis_root) / tag),
         "stage_failures": failures,
     }
+
+
+def run_mnist_pilot(options: dict[str, Any]) -> dict[str, Any]:
+    """Run the MNIST A–C pilot stages and write a read-only summary."""
+    requested = options.get("dataset")
+    if requested is not None and normalize_dataset_name(requested) != "mnist":
+        raise ExperimentError(
+            f"preset '{PRESET_MNIST_PILOT}' supports dataset='mnist' only, "
+            f"got {requested!r}"
+        )
+    return _run_abc_pilot(options, dataset="mnist", preset=PRESET_MNIST_PILOT)
+
+
+def run_cifar10_pilot(options: dict[str, Any]) -> dict[str, Any]:
+    """Run the CIFAR-10 A–C pilot stages and write a read-only summary."""
+    requested = options.get("dataset")
+    if requested is not None and normalize_dataset_name(requested) != "cifar10":
+        raise ExperimentError(
+            f"preset '{PRESET_CIFAR10_PILOT}' supports dataset='cifar10' only, "
+            f"got {requested!r}"
+        )
+    return _run_abc_pilot(options, dataset="cifar10", preset=PRESET_CIFAR10_PILOT)

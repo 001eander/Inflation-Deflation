@@ -1,4 +1,4 @@
-"""CLI command: strictly read-only MNIST pilot summary and recommendation."""
+"""CLI command: strictly read-only MNIST/CIFAR-10 pilot summary and recommendation."""
 
 from __future__ import annotations
 

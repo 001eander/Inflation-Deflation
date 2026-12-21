@@ -1,4 +1,4 @@
-"""CLI command: train and freeze the fixed MNIST classifier feature extractor."""
+"""CLI command: prepare the fixed MNIST/CIFAR-10 feature extractors."""
 
 from __future__ import annotations
 
@@ -25,12 +25,23 @@ from image_generation.data import (
     load_dataset,
 )
 from image_generation.features import (
+    CIFAR10_INCEPTION_EXTRACTOR_ID,
+    CIFAR10_INPUT_SHAPE,
     EXTRACTOR_VERSION,
+    INCEPTION_FEATURE_DIM,
+    INCEPTION_FEATURES_LIST,
+    INCEPTION_MODEL_NAME,
+    INCEPTION_WEIGHTS_ENV,
+    INCEPTION_WEIGHTS_SHA256,
     MNIST_EXTRACTOR_ID,
     MNIST_INPUT_SHAPE,
     ExtractorError,
     MNISTCNNConfig,
+    cifar10_preprocessing_metadata,
+    cifar10_reference_set_metadata,
+    default_inception_weights_path,
     load_extractor,
+    prepare_inception_extractor,
     preprocessing_metadata,
     save_extractor,
     train_mnist_extractor,
@@ -69,13 +80,137 @@ def _validate_extractor_id(extractor_id: str) -> str:
     return token
 
 
+def _handle_prepare_cifar10_extractor(args: argparse.Namespace) -> int:
+    dataset = "cifar10"
+    extractor_id = _validate_extractor_id(
+        args.name if args.name is not None else CIFAR10_INCEPTION_EXTRACTOR_ID
+    )
+    output_root = Path(args.output_root)
+    logs_root = Path(args.logs_root)
+    layout = Layout(output_root)
+    run_dir = layout.extractor_dir(extractor_id)
+    run_id = extractor_id
+
+    if args.skip_existing and not args.force and _is_completed_run(run_dir):
+        report = verify_run(run_dir)
+        if not report["ok"]:
+            raise ExtractorError(
+                f"existing extractor run {run_dir} has invalid artifacts: "
+                f"{_format_problems(report['problems'])}"
+            )
+        print(f"skipping existing completed extractor run: {run_dir}")
+        return 0
+
+    requested_weights = (
+        str(Path(args.inception_weights).expanduser())
+        if args.inception_weights is not None
+        else str(default_inception_weights_path())
+    )
+    preprocessing = cifar10_preprocessing_metadata(CIFAR10_INPUT_SHAPE)
+    reference_set = cifar10_reference_set_metadata()
+    config: dict[str, Any] = {
+        "stage": "extractor",
+        "dataset": dataset,
+        "extractor_id": extractor_id,
+        "extractor_type": "inception_v3",
+        "version": EXTRACTOR_VERSION,
+        "model_name": INCEPTION_MODEL_NAME,
+        "features_list": list(INCEPTION_FEATURES_LIST),
+        "feature_dim": INCEPTION_FEATURE_DIM,
+        "weights_path": requested_weights,
+        "expected_weights_sha256": INCEPTION_WEIGHTS_SHA256,
+        "preprocessing": preprocessing,
+        "reference_set": reference_set,
+        "device": str(args.device),
+        "freeze_after_validation": True,
+    }
+    inputs: dict[str, Any] = {"weights_path": requested_weights}
+
+    with RunContext(
+        run_dir,
+        stage="extractor",
+        run_id=run_id,
+        config=config,
+        inputs=inputs,
+        logs_root=logs_root,
+        job_tag=args.job_tag,
+        worker=args.worker,
+        device=args.device,
+        force=args.force,
+    ) as ctx:
+        try:
+            started = time.perf_counter()
+            resolved_device = resolve_device(args.device)
+            ctx.device = resolved_device
+            metadata, check = prepare_inception_extractor(
+                run_dir,
+                weights_path=requested_weights,
+                extractor_id=extractor_id,
+                device=resolved_device,
+                verify_features=True,
+                context=f"prepare-extractor {run_id}",
+            )
+            prep_seconds = float(time.perf_counter() - started)
+            ctx.add_timing("prepare_s", prep_seconds)
+            meta_path = run_dir / "meta.json"
+            ctx.record("extractor_meta", meta_path)
+            ctx.add_input(
+                "inception_weights",
+                path=metadata["weights_path"],
+                sha256=metadata["weights_sha256"],
+            )
+            metrics_doc = {
+                "stage": "extractor",
+                "extractor_id": extractor_id,
+                "extractor_type": metadata["extractor_type"],
+                "version": EXTRACTOR_VERSION,
+                "dataset": dataset,
+                "model_name": metadata["model_name"],
+                "features_list": metadata["features_list"],
+                "feature_dim": int(metadata["feature_dim"]),
+                "input_shape": metadata["input_shape"],
+                "weights_path": metadata["weights_path"],
+                "weights_sha256": metadata["weights_sha256"],
+                "library": metadata["library"],
+                "preprocessing": metadata["preprocessing"],
+                "reference_set": metadata["reference_set"],
+                "check": check,
+                "finite": True,
+                "frozen": True,
+                "eval_mode": True,
+                "timings": {"prepare_s": prep_seconds},
+                "config_hash": ctx.config_hash,
+            }
+            ctx.write_json_artifact("extractor_metrics", "metrics.json", metrics_doc)
+            ctx.update_manifest(
+                dataset=dataset,
+                extractor_id=extractor_id,
+                extractor_type="inception_v3",
+                version=EXTRACTOR_VERSION,
+                weights_path=metadata["weights_path"],
+                weights_sha256=metadata["weights_sha256"],
+                feature_dim=int(metadata["feature_dim"]),
+                finite=True,
+                frozen=True,
+                check_ok=bool(check["ok"]),
+            )
+        except Exception as exc:
+            raise RuntimeError(
+                f"extractor run {run_id} at {run_dir} failed: "
+                f"{type(exc).__name__}: {exc}"
+            ) from exc
+
+        print(
+            f"extractor {run_id} status=ok "
+            f"feature_dim={metrics_doc['feature_dim']} run_dir={run_dir}"
+        )
+    return 0
+
+
 def _handle_prepare_extractor(args: argparse.Namespace) -> int:
     dataset = str(args.dataset).lower()
     if dataset in {"cifar10", "cifar-10"}:
-        raise ExtractorError(
-            "prepare-extractor for cifar10 is not implemented in this ticket; "
-            "the CIFAR-10 Inception extractor will be added in #20"
-        )
+        return _handle_prepare_cifar10_extractor(args)
     if dataset != "mnist":
         raise ExtractorError(f"unsupported dataset for extractor: {args.dataset!r}")
     extractor_id = _validate_extractor_id(
@@ -308,7 +443,10 @@ def _handle_prepare_extractor(args: argparse.Namespace) -> int:
 def register(subparsers: argparse._SubParsersAction) -> None:
     parser = subparsers.add_parser(
         "prepare-extractor",
-        help="Train and freeze the fixed MNIST digit-classifier feature extractor",
+        help=(
+            "Train/freeze the MNIST CNN extractor or validate/write CIFAR-10 "
+            "Inception extractor metadata"
+        ),
     )
     parser.add_argument("--dataset", choices=("mnist", "cifar10"), default="mnist")
     parser.add_argument(
@@ -316,7 +454,19 @@ def register(subparsers: argparse._SubParsersAction) -> None:
         "--extractor-id",
         dest="name",
         default=None,
-        help=f"extractor id (default: {MNIST_EXTRACTOR_ID})",
+        help=(
+            f"extractor id (default: {MNIST_EXTRACTOR_ID} for mnist, "
+            f"{CIFAR10_INCEPTION_EXTRACTOR_ID} for cifar10)"
+        ),
+    )
+    parser.add_argument(
+        "--inception-weights",
+        default=None,
+        help=(
+            "Local torch-fidelity InceptionV3 weights path for cifar10 "
+            f"(default: env {INCEPTION_WEIGHTS_ENV or 'IMAGE_GENERATION_INCEPTION_WEIGHTS'} "
+            "or local cache path)"
+        ),
     )
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--split-seed", type=int, default=SPLIT_SEED)
