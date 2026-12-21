@@ -36,6 +36,12 @@ from .common import (
     sha256_bytes,
     sha256_file,
 )
+from .denoise import (
+    DenoiseError,
+    GenerationGeometryResult,
+    local_pca_projection_denoise,
+    normal_score_denoise,
+)
 from .flows import CodecArtifacts, FlowError, LoadedFlow, flow_score
 from .realnvp import RealNVP
 from .updates import tweedie_update
@@ -52,6 +58,9 @@ class SamplingResult:
     images: np.ndarray
     timings: dict[str, float]
     score: np.ndarray | None = None
+    denoise: Any = None
+    geometry: Any = None
+    alpha: float | None = None
 
 
 @dataclass
@@ -87,6 +96,26 @@ def make_sample_artifact_id(
     token = f"group_{group}_split_{split}"
     if alpha is not None:
         token += f"_alpha_{format_float(alpha)}"
+    return token
+
+
+def make_sample_run_id(
+    group: str,
+    dataset: str,
+    latent_dim: int,
+    seed: int,
+    sample_seed: int,
+    n_samples: int,
+    split: str,
+    *,
+    alpha: float | None = None,
+) -> str:
+    token = (
+        f"sample_{group}_{dataset}_D{int(latent_dim)}_seed{int(seed)}_"
+        f"sample_seed{int(sample_seed)}_n{int(n_samples)}_{split}"
+    )
+    if alpha is not None:
+        token += f"_alpha_{format_float(float(alpha))}"
     return token
 
 
@@ -656,6 +685,285 @@ def sample_tweedie(
 
 
 # ---------------------------------------------------------------------------
+# Geometric denoising steps (groups E/F and local PCA projection baselines)
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class NormalScoreStepResult:
+    """One normal-score denoising step on normalized latents."""
+
+    raw_y: np.ndarray
+    score: np.ndarray
+    y: np.ndarray
+    projected_score: np.ndarray
+    denoise: Any
+    timings: dict[str, float]
+
+
+@dataclass
+class PcaProjectionStepResult:
+    """One local PCA affine-projection step on normalized latents."""
+
+    raw_y: np.ndarray
+    y: np.ndarray
+    denoise: Any
+    timings: dict[str, float]
+
+
+def _validate_geometry_dim(
+    geometry: GenerationGeometryResult, dim: int, *, context: str
+) -> None:
+    if not isinstance(geometry, GenerationGeometryResult):
+        raise FlowError(
+            f"expected a GenerationGeometryResult in {context}, got "
+            f"{type(geometry).__name__}"
+        )
+    if int(geometry.ambient_dim) != int(dim):
+        raise FlowError(
+            f"geometry ambient dimension {geometry.ambient_dim} does not match "
+            f"flow dimension {dim} ({context})"
+        )
+
+
+def _geometry_timings(geometry: GenerationGeometryResult) -> dict[str, float]:
+    result: dict[str, float] = {}
+    for key in (
+        "retrieval_s",
+        "local_pca_s",
+        "geometry_s",
+        "retrieval_ms_per_query",
+        "local_pca_ms_per_query",
+    ):
+        value = geometry.timings.get(key)
+        if value is not None:
+            result[key] = float(value)
+    return result
+
+
+def normal_score_step(
+    flow: RealNVP | LoadedFlow,
+    raw_y: Any,
+    geometry: GenerationGeometryResult,
+    sigma2_dir: float,
+    *,
+    alpha: float = 1.0,
+    score: Any | None = None,
+    batch_size: int = 256,
+    context: str = "normal score step",
+) -> NormalScoreStepResult:
+    """One normal-score update ``y + alpha * sigma2_dir * P_N(y) g(raw_y)``.
+
+    ``score`` is the full flow log-density input gradient including logdet; it
+    can be supplied to reuse a cached gradient across alpha values.
+    """
+    model = _resolve_flow_model(flow)
+    _validate_geometry_dim(geometry, model.dim, context=context)
+    batch_size = _positive_int(batch_size, "batch_size")
+    if isinstance(sigma2_dir, bool):
+        raise FlowError(f"sigma2_dir must be finite and non-negative ({context})")
+    sigma2_value = float(sigma2_dir)
+    if not np.isfinite(sigma2_value) or sigma2_value < 0.0:
+        raise FlowError(
+            f"sigma2_dir must be finite and non-negative, got {sigma2_dir!r} "
+            f"({context})"
+        )
+    raw_array = _validate_batch(raw_y, model.dim, role="raw_y", context=context)
+    raw = np.ascontiguousarray(raw_array, dtype=np.float32)
+    if not np.all(np.isfinite(raw)):
+        raise FlowError(f"non-finite values in raw_y ({context})")
+    score_s = 0.0
+    if score is None:
+        score_started = time.perf_counter()
+        score_array = flow_score(
+            model, raw, batch_size=batch_size, context=f"{context} score"
+        )
+        score_s = float(time.perf_counter() - score_started)
+    else:
+        loaded_score = _as_numpy_finite(score, name="score", context=context)
+        if loaded_score.ndim != 2 or loaded_score.shape[1] != model.dim:
+            raise FlowError(
+                f"score shape mismatch in {context}: expected "
+                f"(N, {model.dim}), got {tuple(loaded_score.shape)}"
+            )
+        score_array = loaded_score
+    score_values = np.ascontiguousarray(score_array, dtype=np.float32)
+    if score_values.shape != raw.shape:
+        raise FlowError(
+            f"score shape mismatch in {context}: expected {tuple(raw.shape)}, "
+            f"got {tuple(score_values.shape)}"
+        )
+    if not np.all(np.isfinite(score_values)):
+        raise FlowError(f"non-finite score output in {context}")
+    try:
+        denoised = normal_score_denoise(
+            raw,
+            score_values,
+            geometry,
+            sigma2_dir=sigma2_value,
+            alpha=alpha,
+            context=context,
+        )
+    except DenoiseError as exc:
+        raise FlowError(f"{context}: {exc}") from exc
+    if denoised.y.shape != raw.shape:
+        raise FlowError(
+            f"normal-score update shape mismatch in {context}: expected "
+            f"{tuple(raw.shape)}, got {tuple(denoised.y.shape)}"
+        )
+    if not np.all(np.isfinite(denoised.y)):
+        raise FlowError(f"non-finite normal-score update in {context}")
+    timings = {
+        "score_s": float(score_s),
+        "gradient_s": float(score_s),
+        "update_s": float(denoised.timings.get("update_s", 0.0)),
+        **_geometry_timings(geometry),
+    }
+    return NormalScoreStepResult(
+        raw_y=np.array(raw, copy=True),
+        score=np.ascontiguousarray(score_values),
+        y=np.ascontiguousarray(denoised.y, dtype=np.float32),
+        projected_score=np.ascontiguousarray(denoised.projected_score),
+        denoise=denoised,
+        timings=timings,
+    )
+
+
+def sample_normal_score(
+    flow: RealNVP | LoadedFlow,
+    codec: LoadedCodec | CodecArtifacts,
+    normalization: NormalizationStats,
+    raw_y: Any,
+    geometry: GenerationGeometryResult,
+    sigma2_dir: float,
+    *,
+    alpha: float = 1.0,
+    score: Any | None = None,
+    batch_size: int = 256,
+    context: str = "sample normal score",
+) -> SamplingResult:
+    """Apply one normal-score update to cached ``raw_y`` then decode."""
+    step = normal_score_step(
+        flow,
+        raw_y,
+        geometry,
+        sigma2_dir,
+        alpha=alpha,
+        score=score,
+        batch_size=batch_size,
+        context=f"{context} step",
+    )
+    result = sample_images(
+        flow,
+        codec,
+        normalization,
+        raw_y=step.raw_y,
+        transform_y=lambda _raw: step.y,
+        batch_size=batch_size,
+        context=context,
+    )
+    timings = dict(result.timings)
+    timings.update(step.timings)
+    return SamplingResult(
+        epsilon=result.epsilon,
+        raw_y=result.raw_y,
+        y=result.y,
+        restored_latents=result.restored_latents,
+        images=result.images,
+        timings=timings,
+        score=step.score,
+        denoise=step.denoise,
+        geometry=geometry,
+        alpha=float(step.denoise.alpha),
+    )
+
+
+def pca_projection_step(
+    raw_y: Any,
+    geometry: GenerationGeometryResult,
+    *,
+    context: str = "local PCA projection step",
+) -> PcaProjectionStepResult:
+    """One local PCA affine-projection step ``m + U U^T (y - m)``."""
+    if not isinstance(geometry, GenerationGeometryResult):
+        raise FlowError(
+            f"expected a GenerationGeometryResult in {context}, got "
+            f"{type(geometry).__name__}"
+        )
+    raw_array = _validate_batch(
+        raw_y,
+        int(geometry.ambient_dim),
+        role="raw_y",
+        context=context,
+    )
+    raw = np.ascontiguousarray(raw_array, dtype=np.float32)
+    if not np.all(np.isfinite(raw)):
+        raise FlowError(f"non-finite values in raw_y ({context})")
+    try:
+        projected = local_pca_projection_denoise(raw, geometry, context=context)
+    except DenoiseError as exc:
+        raise FlowError(f"{context}: {exc}") from exc
+    if projected.y.shape != raw.shape:
+        raise FlowError(
+            f"local PCA projection shape mismatch in {context}: expected "
+            f"{tuple(raw.shape)}, got {tuple(projected.y.shape)}"
+        )
+    if not np.all(np.isfinite(projected.y)):
+        raise FlowError(f"non-finite local PCA projection output in {context}")
+    timings = {
+        "score_s": 0.0,
+        "gradient_s": 0.0,
+        "update_s": float(projected.timings.get("update_s", 0.0)),
+        **_geometry_timings(geometry),
+    }
+    return PcaProjectionStepResult(
+        raw_y=np.array(raw, copy=True),
+        y=np.ascontiguousarray(projected.y, dtype=np.float32),
+        denoise=projected,
+        timings=timings,
+    )
+
+
+def sample_pca_projection(
+    flow: RealNVP | LoadedFlow,
+    codec: LoadedCodec | CodecArtifacts,
+    normalization: NormalizationStats,
+    raw_y: Any,
+    geometry: GenerationGeometryResult,
+    *,
+    batch_size: int = 256,
+    context: str = "sample local PCA projection",
+) -> SamplingResult:
+    """Apply the local PCA affine projection to cached ``raw_y`` then decode."""
+    model = _resolve_flow_model(flow)
+    _validate_geometry_dim(geometry, model.dim, context=context)
+    step = pca_projection_step(raw_y, geometry, context=f"{context} step")
+    result = sample_images(
+        flow,
+        codec,
+        normalization,
+        raw_y=step.raw_y,
+        transform_y=lambda _raw: step.y,
+        batch_size=batch_size,
+        context=context,
+    )
+    timings = dict(result.timings)
+    timings.update(step.timings)
+    return SamplingResult(
+        epsilon=result.epsilon,
+        raw_y=result.raw_y,
+        y=result.y,
+        restored_latents=result.restored_latents,
+        images=result.images,
+        timings=timings,
+        score=None,
+        denoise=step.denoise,
+        geometry=geometry,
+        alpha=1.0,
+    )
+
+
+# ---------------------------------------------------------------------------
 # Array and image artifact helpers
 # ---------------------------------------------------------------------------
 
@@ -991,6 +1299,8 @@ def save_paired_image_grid(
 __all__ = [
     "SHARED_Y_ARRAY_FILENAME",
     "SHARED_Y_META_FILENAME",
+    "NormalScoreStepResult",
+    "PcaProjectionStepResult",
     "SamplingResult",
     "TweedieStepResult",
     "decode_normalized_latents",
@@ -1003,9 +1313,14 @@ __all__ = [
     "load_shared_y_batch",
     "make_base_batch_id",
     "make_sample_artifact_id",
+    "make_sample_run_id",
     "make_y_batch_id",
+    "normal_score_step",
+    "pca_projection_step",
     "reconstruct_real_samples",
     "sample_images",
+    "sample_normal_score",
+    "sample_pca_projection",
     "sample_tweedie",
     "save_base_batch",
     "save_image_grid",
