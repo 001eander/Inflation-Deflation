@@ -389,7 +389,7 @@ class DiagnosePlaneCommandTest(unittest.TestCase):
             self.assertFalse((root / "sphere_correlated").exists())
             self.assertFalse((root / "diagnostics" / "realnvp").exists())
 
-    def test_diagnose_default_suite_all_runs_both_suites(self):
+    def test_diagnose_default_suite_all_runs_all_suites(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / "outputs"
             logs = Path(tmp) / "logs"
@@ -417,27 +417,49 @@ class DiagnosePlaneCommandTest(unittest.TestCase):
                     "4",
                     "--roundtrip-tolerance",
                     "1e-8",
+                    "--manifold-library-samples",
+                    "100",
+                    "--manifold-query-samples",
+                    "10",
+                    "--manifold-k",
+                    "5",
+                    "10",
+                    "--manifold-energy-samples",
+                    "512",
+                    "--manifold-energy-tolerance-sigmas",
+                    "6",
+                    "--manifold-max-direction-change-degrees",
+                    "60",
+                    "--manifold-distance-threshold-factor",
+                    "3",
+                    "--manifold-flow-train-samples",
+                    "48",
+                    "--manifold-flow-steps",
+                    "5",
+                    "--manifold-flow-layers",
+                    "2",
+                    "--manifold-flow-hidden-dim",
+                    "8",
+                    "--manifold-flow-samples",
+                    "8",
                     *self._small_plane_args(),
                 ]
             )
             self.assertEqual(code, 0)
-            realnvp_manifests = list(
-                (root / "diagnostics" / "realnvp").glob("*/manifest.json")
-            )
-            plane_manifests = list(
-                (root / "diagnostics" / "plane").glob("*/manifest.json")
-            )
-            self.assertEqual(len(realnvp_manifests), 1)
-            self.assertEqual(len(plane_manifests), 1)
-            for path in realnvp_manifests + plane_manifests:
-                run_dir = path.parent
+            suite_manifests = {
+                suite: list((root / "diagnostics" / suite).glob("*/manifest.json"))
+                for suite in ("realnvp", "plane", "sphere", "swiss_roll")
+            }
+            for suite, manifests in suite_manifests.items():
+                self.assertEqual(len(manifests), 1, suite)
+                run_dir = manifests[0].parent
                 manifest = load_manifest(run_dir)
                 self.assertEqual(manifest["status"], "ok")
                 self.assertTrue(verify_run(run_dir)["ok"])
                 summary = json.loads((run_dir / "diagnostics.json").read_text("utf-8"))
                 self.assertTrue(summary["ok"])
             rows = read_manifest_tsv(logs / "test_job_all" / "manifest.tsv")
-            self.assertEqual(len(rows), 2)
+            self.assertEqual(len(rows), 4)
             self.assertEqual({row["status"] for row in rows}, {"ok"})
 
 
