@@ -33,6 +33,7 @@ from .common import (
     atomic_save_npy,
     atomic_write_json,
     format_float,
+    positive_int,
     sha256_bytes,
     sha256_file,
 )
@@ -124,12 +125,6 @@ def make_sample_run_id(
 # ---------------------------------------------------------------------------
 
 
-def _positive_int(value: Any, name: str) -> int:
-    if isinstance(value, bool) or int(value) < 1:
-        raise FlowError(f"{name} must be a positive integer, got {value!r}")
-    return int(value)
-
-
 def _as_numpy_finite(data: Any, *, name: str, context: str) -> np.ndarray:
     if isinstance(data, torch.Tensor):
         array = data.detach().to("cpu").numpy()
@@ -195,8 +190,8 @@ def generate_base_epsilon(
     sample_seed: int = 0,
 ) -> np.ndarray:
     """Draw a deterministic standard-Gaussian base batch on CPU."""
-    n = _positive_int(n_samples, "n_samples")
-    dimension = _positive_int(dim, "dim")
+    n = positive_int(n_samples, "n_samples", error_cls=FlowError)
+    dimension = positive_int(dim, "dim", error_cls=FlowError)
     generator = torch.Generator(device="cpu")
     generator.manual_seed(int(sample_seed) & ((1 << 63) - 1))
     samples = torch.randn(
@@ -217,7 +212,7 @@ def inverse_to_raw_y(
 ) -> np.ndarray:
     """Map standard-Gaussian base vectors through ``flow.inverse`` to ``y``."""
     model = _resolve_flow_model(flow)
-    batch_size = _positive_int(batch_size, "batch_size")
+    batch_size = positive_int(batch_size, "batch_size", error_cls=FlowError)
     array = _validate_batch(epsilon, model.dim, role="epsilon", context=context)
     parameter = next(model.parameters())
     chunks: list[np.ndarray] = []
@@ -595,7 +590,7 @@ def tweedie_step(
     log-determinant term.  Non-finite scores or updates raise :class:`FlowError`.
     """
     model = _resolve_flow_model(flow)
-    batch_size = _positive_int(batch_size, "batch_size")
+    batch_size = positive_int(batch_size, "batch_size", error_cls=FlowError)
     if isinstance(sigma2, bool):
         raise FlowError(f"sigma2 must be finite and non-negative ({context})")
     sigma_value = float(sigma2)
@@ -759,7 +754,7 @@ def normal_score_step(
     """
     model = _resolve_flow_model(flow)
     _validate_geometry_dim(geometry, model.dim, context=context)
-    batch_size = _positive_int(batch_size, "batch_size")
+    batch_size = positive_int(batch_size, "batch_size", error_cls=FlowError)
     if isinstance(sigma2_dir, bool):
         raise FlowError(f"sigma2_dir must be finite and non-negative ({context})")
     sigma2_value = float(sigma2_dir)
@@ -1091,7 +1086,7 @@ def reconstruct_real_samples(
     if n_samples is None:
         count = len(raw)
     else:
-        count = min(_positive_int(n_samples, "n_samples"), len(raw))
+        count = min(positive_int(n_samples, "n_samples", error_cls=FlowError), len(raw))
     try:
         images = artifacts.codec.decode(
             raw[:count],
@@ -1138,8 +1133,8 @@ def save_image_grid(
         )
     if int(array.shape[2]) < 1 or int(array.shape[3]) < 1:
         raise FlowError(f"invalid spatial shape in {context}")
-    max_images = _positive_int(max_images, "max_images")
-    pixel_scale = _positive_int(pixel_scale, "pixel_scale")
+    max_images = positive_int(max_images, "max_images", error_cls=FlowError)
+    pixel_scale = positive_int(pixel_scale, "pixel_scale", error_cls=FlowError)
     if isinstance(gap, bool) or int(gap) < 0:
         raise FlowError(f"gap must be a non-negative integer, got {gap!r}")
     gap = int(gap)
@@ -1147,7 +1142,9 @@ def save_image_grid(
     if columns is None:
         column_count = min(8, n_show)
     else:
-        column_count = min(_positive_int(columns, "columns"), n_show)
+        column_count = min(
+            positive_int(columns, "columns", error_cls=FlowError), n_show
+        )
     row_count = math.ceil(n_show / column_count)
     height = int(array.shape[2]) * pixel_scale
     width = int(array.shape[3]) * pixel_scale

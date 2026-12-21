@@ -27,7 +27,12 @@ from .artifacts import (
     rows_to_csv,
     verify_run,
 )
-from .common import atomic_write_text, format_float, sanitize_token
+from .common import (
+    atomic_write_text,
+    format_float,
+    json_safe,
+    sanitize_token,
+)
 from .full_summary import (
     aggregate_full_rows,
     build_fallback_summary,
@@ -47,7 +52,9 @@ from .protocol import (
     PROTOCOL_NAME,
     PROTOCOL_NAME_CIFAR10_FULL,
     ProtocolError,
+    collect_referenced_geometry_ids,
     load_protocol,
+    select_geometry_summary,
 )
 
 REPORT_SCHEMA_VERSION = 1
@@ -185,31 +192,12 @@ def _bool_or_none(value: Any) -> bool | None:
     return None
 
 
-def _json_safe(value: Any) -> Any:
-    if isinstance(value, dict):
-        return {str(key): _json_safe(item) for key, item in value.items()}
-    if isinstance(value, (list, tuple, set)):
-        return [_json_safe(item) for item in value]
-    if isinstance(value, Path):
-        return str(value)
-    if isinstance(value, (np.integer,)):
-        return int(value)
-    if isinstance(value, (np.floating,)):
-        number = float(value)
-        return number if math.isfinite(number) else None
-    if isinstance(value, (np.bool_,)):
-        return bool(value)
-    if isinstance(value, float):
-        return value if math.isfinite(value) else None
-    return value
-
-
 def _write_json(path: Path, payload: Any, *, pretty: bool = True) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     if pretty:
         text = (
             json.dumps(
-                _json_safe(payload),
+                json_safe(payload, non_finite_none=True),
                 indent=2,
                 sort_keys=True,
                 ensure_ascii=False,
@@ -220,7 +208,7 @@ def _write_json(path: Path, payload: Any, *, pretty: bool = True) -> Path:
     else:
         text = (
             json.dumps(
-                _json_safe(payload),
+                json_safe(payload, non_finite_none=True),
                 sort_keys=True,
                 ensure_ascii=False,
                 allow_nan=False,
@@ -235,7 +223,9 @@ def _csv_value(value: Any) -> Any:
     if value is None:
         return ""
     if isinstance(value, (dict, list, tuple)):
-        return json.dumps(_json_safe(value), sort_keys=True, ensure_ascii=False)
+        return json.dumps(
+            json_safe(value, non_finite_none=True), sort_keys=True, ensure_ascii=False
+        )
     if isinstance(value, float):
         return "" if not math.isfinite(value) else repr(value)
     if isinstance(value, Path):
@@ -1993,8 +1983,9 @@ def _alpha_key(group: str, alpha: Any) -> float | None:
     return None
 
 
-def _row_identity(row: dict[str, Any]) -> tuple[Any, ...]:
+def _row_identity(row: dict[str, Any], *, default_split: str = "") -> tuple[Any, ...]:
     return (
+        str(row.get("split") or default_split),
         int(row["D"]),
         int(row["seed"]),
         round(float(row.get("variance") or 0.0), 12),
@@ -2080,6 +2071,26 @@ def _flatten_aggregate_row(row: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+def _codec_binding_for_geometry(
+    output_root: Path, dataset: str, dim: int, seed: int
+) -> dict[str, Any]:
+    codec_dir = output_root / "codecs" / dataset / f"D_{int(dim)}" / f"seed_{int(seed)}"
+    manifest, _ = _read_json_dict(codec_dir / "manifest.json")
+    config_doc, _ = _read_json_dict(codec_dir / "config.json")
+    inner = (
+        config_doc.get("config") if isinstance(config_doc.get("config"), dict) else {}
+    )
+    return {
+        "codec_id": manifest.get("codec_id")
+        or manifest.get("model_id")
+        or inner.get("codec_id")
+        or inner.get("model_id"),
+        "normalization_id": manifest.get("normalization_id")
+        or inner.get("normalization_id"),
+        "split_id": manifest.get("split_id") or inner.get("split_id"),
+    }
+
+
 def _scan_geometry_dimensions(
     output_root: Path, dataset: str
 ) -> tuple[
@@ -2092,7 +2103,7 @@ def _scan_geometry_dimensions(
     issues: list[dict[str, Any]] = []
     not_evaluable: list[dict[str, Any]] = []
     library_rows: list[dict[str, Any]] = []
-    selected_candidates: dict[tuple[int, int], list[dict[str, Any]]] = defaultdict(list)
+    references = collect_referenced_geometry_ids(output_root, dataset)
     root = output_root / "geometry" / dataset
     if not root.is_dir():
         return rows, {}, issues, library_rows
@@ -2256,6 +2267,15 @@ def _scan_geometry_dimensions(
             "seed": seed,
             "geometry_id": geometry_id,
             "run_dir": str(run_dir),
+            "codec_id": geometry_doc.get("codec_id")
+            or binding.get("codec_id")
+            or manifest.get("codec_id"),
+            "normalization_id": geometry_doc.get("normalization_id")
+            or binding.get("normalization_id")
+            or manifest.get("normalization_id"),
+            "split_id": geometry_doc.get("split_id")
+            or binding.get("split_id")
+            or manifest.get("split_id"),
             "status": status,
             "reason": reason,
             "d_est": d_est,
@@ -2301,9 +2321,7 @@ def _scan_geometry_dimensions(
             ),
         }
         rows.append(row)
-        if status == "ok":
-            selected_candidates[(dim, seed)].append(row)
-        elif status == "not_evaluable":
+        if status == "not_evaluable":
             not_evaluable.append(
                 _make_issue(
                     dataset,
@@ -2380,16 +2398,34 @@ def _scan_geometry_dimensions(
                     "source": "geometry_json",
                 }
             )
+    by_pair: dict[tuple[int, int], list[dict[str, Any]]] = defaultdict(list)
+    for row in rows:
+        by_pair[(int(row["D"]), int(row["seed"]))].append(row)
     selected: dict[tuple[int, int], dict[str, Any]] = {}
-    for key in sorted(selected_candidates):
-        candidates = sorted(
-            selected_candidates[key],
-            key=lambda item: (item["geometry_id"], item["run_dir"]),
+    for key in sorted(by_pair):
+        candidates = by_pair[key]
+        ref_counts = references.get(key, {})
+        binding = _codec_binding_for_geometry(output_root, dataset, *key)
+        chosen = select_geometry_summary(
+            candidates,
+            referenced_ids=ref_counts,
+            codec_id=binding.get("codec_id"),
+            normalization_id=binding.get("normalization_id"),
+            split_id=binding.get("split_id"),
         )
-        chosen = candidates[0]
-        chosen_row = next(row for row in rows if row["run_dir"] == chosen["run_dir"])
-        chosen_row["selected"] = True
-        selected[key] = chosen_row
+        if chosen is None:
+            continue
+        geometry_id = str(chosen.get("geometry_id") or "")
+        reference_count = int(ref_counts.get(geometry_id, 0))
+        chosen["selected"] = True
+        chosen["selection_reason"] = (
+            "referenced_by_runs" if reference_count > 0 else "status_priority"
+        )
+        chosen["referenced_run_count"] = reference_count
+        chosen["referenced_geometry_ids"] = {
+            str(gid): int(count) for gid, count in sorted(ref_counts.items())
+        }
+        selected[key] = chosen
     rows.sort(
         key=lambda item: (
             int(item["D"]),
@@ -3360,6 +3396,7 @@ def _scan_direct_pilot_rows(
                     run_dir=sample_dir,
                     reason=str(manifest.get("reason") or "not evaluable"),
                     category="not_evaluable",
+                    split=split,
                     D=dim,
                     seed=seed,
                     group=group,
@@ -3385,6 +3422,7 @@ def compute_report_paired_differences(
     dataset: str = "",
 ) -> list[dict[str, Any]]:
     """Compute per-seed paired differences (left minus right) for image rows."""
+    split_key = str(split)
     index: dict[tuple[Any, ...], dict[str, Any]] = {}
     for row in sorted(
         rows,
@@ -3394,11 +3432,15 @@ def compute_report_paired_differences(
             str(item.get("sample_run_id") or ""),
         ),
     ):
-        index.setdefault(_row_identity(row), row)
+        index.setdefault(_row_identity(row, default_split=split_key), row)
     skipped_lookup: dict[tuple[Any, ...], dict[str, Any]] = {}
     for entry in not_evaluable or []:
+        entry_split = str(entry.get("split") or "")
+        if entry_split != split_key:
+            continue
         group = str(entry.get("group") or "")
         key = (
+            split_key,
             int(entry.get("D", -1)),
             int(entry.get("seed", -1)),
             round(float(entry.get("variance") or 0.0), 12),
@@ -3421,6 +3463,7 @@ def compute_report_paired_differences(
         if group in ("A", "B", "C", "F", "pca_B"):
             match_mode = None
         key = (
+            split_key,
             int(dim),
             int(seed),
             round(float(variance), 12),
@@ -3434,12 +3477,12 @@ def compute_report_paired_differences(
             return row, skip
         for candidate, entry in skipped_lookup.items():
             if (
-                candidate[0] == key[0]
-                and candidate[1] == key[1]
+                candidate[1] == key[1]
                 and candidate[2] == key[2]
-                and candidate[4] == key[4]
+                and candidate[3] == key[3]
                 and candidate[5] == key[5]
-                and (not key[3] or not candidate[3] or candidate[3] == key[3])
+                and candidate[6] == key[6]
+                and (not key[4] or not candidate[4] or candidate[4] == key[4])
             ):
                 return row, entry
         return row, None
@@ -4977,7 +5020,7 @@ def _evaluate_h2(
     for row in codec_reconstruction:
         if int(row.get("D") or 0) not in dims or int(row.get("seed") or 0) not in seeds:
             continue
-        if str(row.get("split")) not in (split, "val"):
+        if str(row.get("split")) != str(split):
             continue
         reconstruction_rows.append(row)
         reconstruction_by_dim[str(int(row["D"]))].append(row)
@@ -5536,6 +5579,23 @@ def collect_image_dataset_report(
                 row["sample_run_id"] = original.get("sample_run_id")
                 break
     data["geometry_dimensions"] = geometry_rows
+    data["geometry_selection"] = [
+        {
+            "D": int(row["D"]),
+            "seed": int(row["seed"]),
+            "geometry_id": row.get("geometry_id"),
+            "run_dir": row.get("run_dir"),
+            "status": row.get("status"),
+            "selection_reason": row.get("selection_reason"),
+            "referenced_run_count": row.get("referenced_run_count", 0),
+            "referenced_geometry_ids": row.get("referenced_geometry_ids", {}),
+            "codec_id": row.get("codec_id"),
+            "normalization_id": row.get("normalization_id"),
+            "split_id": row.get("split_id"),
+        }
+        for row in geometry_rows
+        if row.get("selected")
+    ]
     data["codec_reconstruction"] = codec_rows
     data["aggregates"] = sorted(
         aggregate_list,
@@ -6434,7 +6494,9 @@ def _md_cell(value: Any) -> str:
         text = _fmt(value)
         return text
     if isinstance(value, (dict, list, tuple)):
-        text = json.dumps(_json_safe(value), ensure_ascii=False, sort_keys=True)
+        text = json.dumps(
+            json_safe(value, non_finite_none=True), ensure_ascii=False, sort_keys=True
+        )
     else:
         text = str(value)
     return text.replace("|", "/").replace("\n", " ")

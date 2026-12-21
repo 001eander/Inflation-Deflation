@@ -26,8 +26,11 @@ from image_generation.common import (
     atomic_save_npy,
     atomic_save_npz,
     format_float,
+    format_problems,
+    is_completed_run,
     resolve_device,
     sha256_bytes,
+    sha256_file,
 )
 from image_generation.data import load_dataset
 from image_generation.features import (
@@ -42,6 +45,7 @@ from image_generation.flows import (
     load_flow,
     normalize_dataset_name,
 )
+from image_generation.memory_cache import load_or_build_memory_reference
 from image_generation.metrics import (
     MetricError,
     distribution_metrics,
@@ -86,31 +90,6 @@ def _validate_token(token: str, name: str) -> str:
     if not text or text in {".", ".."} or "/" in text or "\\" in text:
         raise FlowError(f"invalid {name}: {token!r}")
     return text
-
-
-def _format_problems(problems: list[dict[str, Any]]) -> str:
-    rendered = []
-    for problem in problems:
-        kind = problem.get("kind", "problem")
-        detail = (
-            problem.get("path")
-            or problem.get("file")
-            or problem.get("artifact_id")
-            or ""
-        )
-        rendered.append(f"{kind}:{detail}" if detail else str(kind))
-    return "; ".join(rendered) if rendered else "unknown"  # pragma: no cover
-
-
-def _is_completed_run(run_dir: Path) -> bool:
-    manifest_path = run_dir / "manifest.json"
-    if not manifest_path.is_file():
-        return False
-    try:
-        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    except Exception:  # noqa: BLE001
-        return False
-    return manifest.get("status") == "ok"
 
 
 def _load_sample_metadata(
@@ -429,12 +408,12 @@ def _handle_evaluate(args: argparse.Namespace) -> int:
     run_dir = layout.evaluation_dir(dataset, latent_dim, seed, eval_id)
     run_id = eval_id
 
-    if args.skip_existing and not args.force and _is_completed_run(run_dir):
+    if args.skip_existing and not args.force and is_completed_run(run_dir):
         report = verify_run(run_dir)
         if not report["ok"]:
             raise FlowError(
                 f"existing evaluation run {run_dir} has invalid artifacts: "
-                f"{_format_problems(report['problems'])}"
+                f"{format_problems(report['problems'])}"
             )
         print(f"skipping existing completed evaluation run: {run_dir}")
         return 0
@@ -552,7 +531,7 @@ def _handle_evaluate(args: argparse.Namespace) -> int:
             if not report["ok"]:
                 raise FlowError(
                     f"sample run {sample_run_id} at {sample_run_dir} has invalid "
-                    f"artifacts: {_format_problems(report['problems'])}"
+                    f"artifacts: {format_problems(report['problems'])}"
                 )
             sample_status = str(manifest.get("status"))
             if sample_status not in ("ok", "not_evaluable"):
@@ -840,17 +819,6 @@ def _handle_evaluate(args: argparse.Namespace) -> int:
                         f"evaluate {run_id} sample_run={sample_run_id} at "
                         f"{sample_run_dir}"
                     )
-                try:
-                    train_features = extractor.extract(
-                        memory_splits["train_images"],
-                        batch_size=batch_size,
-                        context=f"evaluate {run_id} memory train features",
-                    )
-                except ExtractorError as exc:
-                    raise FlowError(
-                        f"memory train feature extraction failed for sample run "
-                        f"{sample_run_id} at {sample_run_dir}: {exc}"
-                    ) from exc
                 group_label = (
                     f"{group}_alpha_{format_float(sample_alpha)}"
                     if group in ("F", "E") and sample_alpha is not None
@@ -865,16 +833,49 @@ def _handle_evaluate(args: argparse.Namespace) -> int:
                     "preprocessing": extractor.preprocessing,
                 }
                 try:
+                    memory_reference = load_or_build_memory_reference(
+                        cache_root=layout.root,
+                        dataset=dataset,
+                        split=split,
+                        splits=memory_splits,
+                        splits_metadata_sha256=sha256_file(codec_dir / "splits.json"),
+                        extractor=extractor,
+                        extractor_info=extractor_info,
+                        heldout_features=reference_features,
+                        batch_size=batch_size,
+                        context=(f"evaluate {run_id} sample_run={sample_run_id}"),
+                    )
+                except (NeighborError, ExtractorError) as exc:
+                    raise FlowError(
+                        f"memory reference cache loading failed for sample run "
+                        f"{sample_run_id} at {sample_run_dir}: {exc}"
+                    ) from exc
+                if not np.array_equal(
+                    memory_reference.train_ids, memory_splits["train_ids"]
+                ):
+                    raise FlowError(
+                        f"memory cache training IDs do not match split IDs for "
+                        f"evaluate {run_id} sample_run={sample_run_id} at "
+                        f"{sample_run_dir}"
+                    )
+                if not np.array_equal(memory_reference.heldout_ids, reference_ids):
+                    raise FlowError(
+                        f"memory cache held-out IDs do not match reference split IDs "
+                        f"for evaluate {run_id} sample_run={sample_run_id} at "
+                        f"{sample_run_dir}"
+                    )
+                try:
                     memory_analysis = analyze_memory(
                         {group_label: generated_features},
-                        reference_features,
-                        train_features,
-                        train_ids=memory_splits["train_ids"],
-                        heldout_ids=reference_ids,
+                        memory_reference.heldout_features,
+                        memory_reference.train_features,
+                        train_ids=memory_reference.train_ids,
+                        heldout_ids=memory_reference.heldout_ids,
                         generated_sample_ids={group_label: sample_ids},
                         memory_quantile=memory_quantile,
                         max_cases=memory_max_cases,
                         extractor_info=extractor_info,
+                        heldout_result=memory_reference.heldout_distance_result(),
                         context=(f"evaluate {run_id} sample_run={sample_run_id}"),
                     )
                 except NeighborError as exc:
@@ -902,7 +903,7 @@ def _handle_evaluate(args: argparse.Namespace) -> int:
                         geometry_dir_mem = candidate
                 try:
                     memory_library_doc = verify_codec_banks(
-                        feature_train_ids=memory_splits["train_ids"],
+                        feature_train_ids=memory_reference.train_ids,
                         codec_dir=codec_dir,
                         geometry_dir=geometry_dir_mem,
                         context=(f"evaluate {run_id} sample_run={sample_run_id}"),
@@ -974,6 +975,7 @@ def _handle_evaluate(args: argparse.Namespace) -> int:
                                 "data_root",
                             )
                         },
+                        "reference_cache": memory_reference.summary(),
                         "files": {
                             "json": "memory.json",
                             "distances_npz": "memory_distances.npz",

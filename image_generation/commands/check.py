@@ -8,11 +8,36 @@ from pathlib import Path
 from image_generation.artifacts import DEFAULT_OUTPUT_ROOT
 from image_generation.audit import check_cifar10_full, check_mnist_full
 from image_generation.common import atomic_write_json
-from image_generation.protocol import PRESET_CIFAR10_FULL
+from image_generation.protocol import PRESET_CIFAR10_FULL, PRESET_MNIST_FULL
+
+
+def _resolve_check_selection(args: argparse.Namespace) -> tuple[str, str]:
+    preset_arg = getattr(args, "preset", None)
+    dataset_arg = getattr(args, "dataset", None)
+    if dataset_arg is not None:
+        dataset = str(dataset_arg).lower()
+        if dataset not in ("mnist", "cifar10"):
+            raise ValueError(f"unsupported check dataset: {dataset_arg!r}")
+        inferred = PRESET_CIFAR10_FULL if dataset == "cifar10" else PRESET_MNIST_FULL
+        if preset_arg is not None and str(preset_arg) != inferred:
+            raise ValueError(
+                f"conflicting --preset={preset_arg!r} and --dataset={dataset_arg!r}: "
+                f"--preset {preset_arg!r} audits a different dataset"
+            )
+        preset = inferred
+    elif preset_arg is not None:
+        preset = str(preset_arg)
+        if preset not in (PRESET_MNIST_FULL, PRESET_CIFAR10_FULL):
+            raise ValueError(f"unsupported check preset: {preset_arg!r}")
+        dataset = "cifar10" if preset == PRESET_CIFAR10_FULL else "mnist"
+    else:
+        preset = PRESET_MNIST_FULL
+        dataset = "mnist"
+    return preset, dataset
 
 
 def _handle_check(args: argparse.Namespace) -> int:
-    preset = str(getattr(args, "preset", "mnist-full"))
+    preset, dataset = _resolve_check_selection(args)
     checker = check_cifar10_full if preset == PRESET_CIFAR10_FULL else check_mnist_full
     report = checker(
         Path(args.output_root),
@@ -23,7 +48,8 @@ def _handle_check(args: argparse.Namespace) -> int:
     if args.report_path is not None:
         atomic_write_json(Path(args.report_path), report)
     print(
-        f"check preset={preset} status={report['status']} ok={report['ok']} "
+        f"check preset={preset} dataset={dataset} status={report['status']} "
+        f"ok={report['ok']} "
         f"not_evaluable={len(report['not_evaluable'])} "
         f"failed={len(report['failed'])} missing={len(report['missing'])} "
         f"invalid={len(report['invalid'])} "
@@ -59,10 +85,19 @@ def register(subparsers: argparse._SubParsersAction) -> None:
     )
     parser.add_argument(
         "--preset",
-        choices=("mnist-full", PRESET_CIFAR10_FULL),
-        default="mnist-full",
+        choices=(PRESET_MNIST_FULL, PRESET_CIFAR10_FULL),
+        default=None,
+        help=(
+            "full protocol preset to audit (default: derived from --dataset, "
+            "or mnist-full when both are omitted)"
+        ),
     )
-    parser.add_argument("--dataset", choices=("mnist", "cifar10"), default="mnist")
+    parser.add_argument(
+        "--dataset",
+        choices=("mnist", "cifar10"),
+        default=None,
+        help="dataset to audit; infers the matching preset and rejects conflicts",
+    )
     parser.add_argument("--output-root", default=str(DEFAULT_OUTPUT_ROOT))
     parser.add_argument("--protocol", default=None)
     parser.add_argument("--split", choices=("val", "test"), default="val")

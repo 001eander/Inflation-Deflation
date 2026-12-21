@@ -316,6 +316,87 @@ def is_finite(value: Any) -> bool:
     return True
 
 
+def format_problems(problems: list[dict[str, Any]]) -> str:
+    rendered = []
+    for problem in problems:
+        kind = problem.get("kind", "problem")
+        detail = (
+            problem.get("path")
+            or problem.get("file")
+            or problem.get("artifact_id")
+            or ""
+        )
+        rendered.append(f"{kind}:{detail}" if detail else str(kind))
+    return "; ".join(rendered) if rendered else "unknown"
+
+
+def is_completed_run(
+    run_dir: Path | str, *, allowed_statuses: tuple[str, ...] = ("ok",)
+) -> bool:
+    manifest_path = Path(run_dir) / "manifest.json"
+    if not manifest_path.is_file():
+        return False
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except Exception:  # noqa: BLE001 - corrupt manifest is not a completed run
+        return False
+    if not isinstance(manifest, dict):
+        return False
+    return manifest.get("status") in allowed_statuses
+
+
+def positive_int(
+    value: Any,
+    name: str,
+    *,
+    allow_zero: bool = False,
+    error_cls: type[Exception] = ValueError,
+    require_int_type: bool = False,
+) -> int:
+    if require_int_type:
+        if isinstance(value, bool) or not isinstance(value, (int, np.integer)):
+            raise TypeError(f"{name} must be an integer, got {value!r}")
+        number = int(value)
+        if number < 0 or (number == 0 and not allow_zero):
+            qualifier = "non-negative" if allow_zero else "positive"
+            raise error_cls(f"{name} must be {qualifier}, got {value!r}")
+        return number
+    if isinstance(value, bool) or int(value) < (0 if allow_zero else 1):
+        if allow_zero:
+            raise error_cls(f"{name} must be non-negative, got {value!r}")
+        raise error_cls(f"{name} must be a positive integer, got {value!r}")
+    return int(value)
+
+
+SEED_MODULUS = 2**32
+
+
+def seed_value(seed: int, offset: int = 0) -> int:
+    return (int(seed) + int(offset)) % SEED_MODULUS
+
+
+def json_safe(value: Any, *, non_finite_none: bool = False) -> Any:
+    if isinstance(value, dict):
+        return {
+            str(key): json_safe(item, non_finite_none=non_finite_none)
+            for key, item in value.items()
+        }
+    if isinstance(value, (list, tuple, set)):
+        return [json_safe(item, non_finite_none=non_finite_none) for item in value]
+    if isinstance(value, Path):
+        return str(value)
+    if isinstance(value, np.integer):
+        return int(value)
+    if isinstance(value, np.floating):
+        number = float(value)
+        return number if (not non_finite_none or np.isfinite(number)) else None
+    if isinstance(value, np.bool_):
+        return bool(value)
+    if isinstance(value, float):
+        return value if (not non_finite_none or np.isfinite(value)) else None
+    return value
+
+
 def format_float(value: float) -> str:
     """Compact, filesystem-safe token for a float (e.g. 1e-4 -> 1e-04)."""
     if value == 0:

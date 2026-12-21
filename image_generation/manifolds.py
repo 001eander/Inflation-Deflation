@@ -28,6 +28,7 @@ import numpy as np
 from scipy.spatial import cKDTree
 
 from . import geometry
+from .common import positive_int, resolve_device, seed_value
 from .updates import (
     empirical_mean_squared_perturbation,
     expected_mean_squared_perturbation,
@@ -39,12 +40,6 @@ from .updates import (
     tangent_project,
 )
 
-_SEED_MODULUS = 2**32
-
-
-def _seed_value(seed: int, offset: int = 0) -> int:
-    return (int(seed) + int(offset)) % _SEED_MODULUS
-
 
 def _finite_float(value: Any, name: str, *, non_negative: bool = False) -> float:
     number = float(value)
@@ -52,16 +47,6 @@ def _finite_float(value: Any, name: str, *, non_negative: bool = False) -> float
         raise ValueError(f"{name} must be finite, got {value!r}")
     if non_negative and number < 0.0:
         raise ValueError(f"{name} must be non-negative, got {value!r}")
-    return number
-
-
-def _positive_int(value: Any, name: str, *, allow_zero: bool = False) -> int:
-    if isinstance(value, bool) or not isinstance(value, (int, np.integer)):
-        raise TypeError(f"{name} must be an integer, got {value!r}")
-    number = int(value)
-    if number < 0 or (number == 0 and not allow_zero):
-        qualifier = "non-negative" if allow_zero else "positive"
-        raise ValueError(f"{name} must be {qualifier}, got {value!r}")
     return number
 
 
@@ -205,13 +190,13 @@ class Sphere:
         seed: int = 0,
         distribution: str = "uniform",
     ) -> ManifoldSamples:
-        n = _positive_int(n_samples, "n_samples", allow_zero=True)
+        n = positive_int(n_samples, "n_samples", allow_zero=True, require_int_type=True)
         if distribution != "uniform":
             raise ValueError(
                 f"unknown sphere sampling distribution {distribution!r}; "
                 "expected 'uniform'"
             )
-        rng = np.random.default_rng(_seed_value(seed))
+        rng = np.random.default_rng(seed_value(seed))
         cos_theta = rng.uniform(-1.0, 1.0, n)
         theta = np.arccos(cos_theta)
         phi = rng.uniform(0.0, 2.0 * np.pi, n)
@@ -290,7 +275,7 @@ class SwissRoll:
         projected onto ``[0, 21]`` exactly.
         """
         array = _as_points(points)
-        grid = _positive_int(grid_size, "grid_size")
+        grid = positive_int(grid_size, "grid_size", require_int_type=True)
         if grid < 8:
             raise ValueError(f"grid_size must be at least 8, got {grid}")
         t_grid = np.linspace(self.t_min, self.t_max, grid)
@@ -330,8 +315,8 @@ class SwissRoll:
         seed: int = 0,
         distribution: str = "uniform",
     ) -> ManifoldSamples:
-        n = _positive_int(n_samples, "n_samples", allow_zero=True)
-        rng = np.random.default_rng(_seed_value(seed))
+        n = positive_int(n_samples, "n_samples", allow_zero=True, require_int_type=True)
+        rng = np.random.default_rng(seed_value(seed))
         u = rng.uniform(0.0, 1.0, n)
         if distribution == "uniform":
             v = rng.uniform(0.0, 1.0, n)
@@ -735,10 +720,10 @@ def compare_inflation_modes(
         }
 
     def comparison(name: str, sigma2_nid: float, offset: int) -> dict[str, Any]:
-        epsilon_iid = np.random.default_rng(_seed_value(seed, offset)).normal(
+        epsilon_iid = np.random.default_rng(seed_value(seed, offset)).normal(
             size=(n_samples, dim)
         )
-        epsilon_nid = np.random.default_rng(_seed_value(seed, offset + 1)).normal(
+        epsilon_nid = np.random.default_rng(seed_value(seed, offset + 1)).normal(
             size=(n_samples, dim)
         )
         inflated_iid = isotropic_inflation(points, epsilon_iid, sigma2_iid)
@@ -833,10 +818,10 @@ def compare_inflation_modes(
         "tolerance_sigmas": float(tolerance_sigmas),
         "seed": int(seed),
         "same_energy": comparison(
-            "matched_energy", sigma2_matched, _seed_value(seed, 1000)
+            "matched_energy", sigma2_matched, seed_value(seed, 1000)
         ),
         "same_variance": comparison(
-            "matched_variance", sigma2_iid, _seed_value(seed, 2000)
+            "matched_variance", sigma2_iid, seed_value(seed, 2000)
         ),
     }
 
@@ -853,8 +838,8 @@ def sphere_distribution_bias(
     array = _as_points(points)
     if array.shape[0] < 1:
         raise ValueError("points must contain at least one sample")
-    theta_bins = _positive_int(n_theta, "n_theta")
-    phi_bins = _positive_int(n_phi, "n_phi")
+    theta_bins = positive_int(n_theta, "n_theta", require_int_type=True)
+    phi_bins = positive_int(n_phi, "n_phi", require_int_type=True)
     theta, phi = Sphere().parameters_from_points(array)
     theta_edges = np.linspace(0.0, np.pi, theta_bins + 1)
     phi_edges = np.linspace(0.0, 2.0 * np.pi, phi_bins + 1)
@@ -887,8 +872,8 @@ def swiss_roll_distribution_bias(
     array = _as_points(points)
     if array.shape[0] < 1:
         raise ValueError("points must contain at least one sample")
-    u_bins = _positive_int(n_u, "n_u")
-    v_bins = _positive_int(n_v, "n_v")
+    u_bins = positive_int(n_u, "n_u", require_int_type=True)
+    v_bins = positive_int(n_v, "n_v", require_int_type=True)
     roll = SwissRoll()
     u = array[:, 1] / roll.width
     t = swiss_roll_t_from_points(array)
@@ -1002,8 +987,6 @@ def _rank_summary(values: Any) -> dict[str, Any]:
 def _resolve_manifold_device(device: Any) -> Any:
     import torch
 
-    from .common import resolve_device
-
     if isinstance(device, torch.device):
         return device
     if device is None:
@@ -1058,9 +1041,9 @@ def train_manifold_flow(
     if not np.all(np.isfinite(array)):
         raise ValueError("samples contains non-finite values")
     n_samples, dim = array.shape
-    steps = _positive_int(max_steps, "max_steps")
-    layers = _positive_int(n_layers, "n_layers")
-    hidden = _positive_int(hidden_dim, "hidden_dim")
+    steps = positive_int(max_steps, "max_steps", require_int_type=True)
+    layers = positive_int(n_layers, "n_layers", require_int_type=True)
+    hidden = positive_int(hidden_dim, "hidden_dim", require_int_type=True)
     learning_rate = _finite_float(learning_rate, "learning_rate")
     if learning_rate <= 0.0:
         raise ValueError(f"learning_rate must be positive, got {learning_rate}")
@@ -1071,7 +1054,7 @@ def train_manifold_flow(
         grad_clip = _finite_float(grad_clip, "grad_clip", non_negative=True)
     resolved_dtype = _resolve_manifold_dtype(dtype)
     resolved_device = _resolve_manifold_device(device)
-    model_seed = _seed_value(seed)
+    model_seed = seed_value(seed)
     model = RealNVP(
         dim=dim,
         n_layers=layers,
@@ -1090,7 +1073,7 @@ def train_manifold_flow(
     else:
         effective_batch = requested_batch
     generator = torch.Generator(device="cpu")
-    generator.manual_seed(_seed_value(seed, 1))
+    generator.manual_seed(seed_value(seed, 1))
     permutation = torch.randperm(n_samples, generator=generator)
     position = 0
     losses: list[float] = []
@@ -1380,8 +1363,12 @@ def run_manifold_diagnostics(
     normal_dim = dim - intrinsic
 
     seed = int(merged["seed"])
-    library_samples = _positive_int(merged["library_samples"], "library_samples")
-    query_samples = _positive_int(merged["query_samples"], "query_samples")
+    library_samples = positive_int(
+        merged["library_samples"], "library_samples", require_int_type=True
+    )
+    query_samples = positive_int(
+        merged["query_samples"], "query_samples", require_int_type=True
+    )
     if query_samples > library_samples:
         raise ValueError(
             f"query_samples={query_samples} exceeds library_samples={library_samples}"
@@ -1408,7 +1395,7 @@ def run_manifold_diagnostics(
     if recovery_raw is None:
         recovery_k = sorted_k[len(sorted_k) // 2]
     else:
-        recovery_k = _positive_int(recovery_raw, "recovery_k")
+        recovery_k = positive_int(recovery_raw, "recovery_k", require_int_type=True)
         if recovery_k > library_samples - 1:
             raise ValueError(
                 f"recovery_k={recovery_k} requires library_samples >= "
@@ -1421,7 +1408,9 @@ def run_manifold_diagnostics(
         merged["relative_tolerance"], "relative_tolerance", non_negative=True
     )
     sigma2_iid = _finite_float(merged["sigma2_iid"], "sigma2_iid", non_negative=True)
-    energy_samples = _positive_int(merged["energy_samples"], "energy_samples")
+    energy_samples = positive_int(
+        merged["energy_samples"], "energy_samples", require_int_type=True
+    )
     if energy_samples < 2:
         raise ValueError("energy_samples must be at least 2")
     energy_tolerance_sigmas = _finite_float(
@@ -1453,18 +1442,28 @@ def run_manifold_diagnostics(
     )
     flow_enabled = bool(merged["flow_enabled"])
     if flow_enabled:
-        flow_train_samples = _positive_int(
-            merged["flow_train_samples"], "flow_train_samples"
+        flow_train_samples = positive_int(
+            merged["flow_train_samples"],
+            "flow_train_samples",
+            require_int_type=True,
         )
-        flow_steps = _positive_int(merged["flow_steps"], "flow_steps")
-        flow_layers = _positive_int(merged["flow_layers"], "flow_layers")
-        flow_hidden_dim = _positive_int(merged["flow_hidden_dim"], "flow_hidden_dim")
+        flow_steps = positive_int(
+            merged["flow_steps"], "flow_steps", require_int_type=True
+        )
+        flow_layers = positive_int(
+            merged["flow_layers"], "flow_layers", require_int_type=True
+        )
+        flow_hidden_dim = positive_int(
+            merged["flow_hidden_dim"], "flow_hidden_dim", require_int_type=True
+        )
         flow_learning_rate = _finite_float(
             merged["flow_learning_rate"], "flow_learning_rate"
         )
         if flow_learning_rate <= 0.0:
             raise ValueError("flow_learning_rate must be positive")
-        flow_samples = _positive_int(merged["flow_samples"], "flow_samples")
+        flow_samples = positive_int(
+            merged["flow_samples"], "flow_samples", require_int_type=True
+        )
         flow_scale_limit = _finite_float(merged["flow_scale_limit"], "flow_scale_limit")
         if flow_scale_limit <= 0.0:
             raise ValueError("flow_scale_limit must be positive")
@@ -1474,21 +1473,21 @@ def run_manifold_diagnostics(
             raise ValueError(f"unknown flow_activation: {merged['flow_activation']!r}")
         batch_size = merged.get("flow_batch_size")
         if batch_size is not None:
-            _positive_int(batch_size, "flow_batch_size")
+            positive_int(batch_size, "flow_batch_size", require_int_type=True)
     resolved_dtype = _resolve_manifold_dtype(merged.get("dtype", "float64"))
     resolved_device = _resolve_manifold_device(merged.get("device", "cpu"))
     merged["dtype"] = str(resolved_dtype).replace("torch.", "")
     merged["device"] = str(resolved_device)
 
     seeds = {
-        "library": _seed_value(seed, 0),
-        "noisy_iid": _seed_value(seed, 100),
-        "noisy_nid_same_variance": _seed_value(seed, 200),
-        "noisy_nid_same_energy": _seed_value(seed, 300),
-        "inflation": _seed_value(seed, 400),
-        "flow_data": _seed_value(seed, 500),
-        "flow_model": _seed_value(seed, 501),
-        "flow_base": _seed_value(seed, 502),
+        "library": seed_value(seed, 0),
+        "noisy_iid": seed_value(seed, 100),
+        "noisy_nid_same_variance": seed_value(seed, 200),
+        "noisy_nid_same_energy": seed_value(seed, 300),
+        "inflation": seed_value(seed, 400),
+        "flow_data": seed_value(seed, 500),
+        "flow_model": seed_value(seed, 501),
+        "flow_base": seed_value(seed, 502),
     }
 
     library_data = manifold_obj.sample(library_samples, seed=seeds["library"])

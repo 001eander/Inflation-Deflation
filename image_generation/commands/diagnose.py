@@ -39,6 +39,7 @@ from ..common import (
     atomic_save_npz,
     config_hash,
     resolve_device,
+    seed_value,
 )
 from ..manifolds import DEFAULT_MANIFOLD_CONFIG, run_manifold_diagnostics
 from ..plane import DEFAULT_PLANE_CONFIG, run_plane_diagnostics
@@ -47,12 +48,6 @@ from ..realnvp import (
     check_roundtrip,
     check_score_directional_derivative,
 )
-
-_SEED_MODULUS = 2**32
-
-
-def _seed_value(seed: int, offset: int = 0) -> int:
-    return (int(seed) + int(offset)) % _SEED_MODULUS
 
 
 def _resolve_tolerance(
@@ -145,10 +140,10 @@ def _run_realnvp_suite(
 ) -> dict[str, Any]:
     seed = int(config["seed"])
     derived_seeds = {
-        "model": _seed_value(seed, 0),
-        "input": _seed_value(seed, 1),
-        "finite_difference": _seed_value(seed, 2),
-        "sample": _seed_value(seed, 3),
+        "model": seed_value(seed, 0),
+        "input": seed_value(seed, 1),
+        "finite_difference": seed_value(seed, 2),
+        "sample": seed_value(seed, 3),
     }
     dtype = _torch_dtype(str(config["dtype"]))
     n_samples = int(config["n_samples"])

@@ -23,6 +23,7 @@ from image_generation.protocol import (
     build_mnist_protocol,
     ensure_mnist_protocol,
     load_protocol,
+    select_geometry_summary,
     shard_matrix_pairs,
     write_protocol,
 )
@@ -54,6 +55,11 @@ class ProtocolLockTest(unittest.TestCase):
         )
         self.assertEqual(protocol["evaluation"]["pr_k"], 3)
         self.assertEqual(protocol["evaluation"]["reference_split"], "val")
+        self.assertTrue(protocol["evaluation"]["memory_check"])
+        self.assertTrue(protocol["training"]["eval_memory_check"])
+        self.assertAlmostEqual(protocol["evaluation"]["memory_quantile"], 0.05)
+        self.assertEqual(protocol["evaluation"]["memory_max_cases"], 10)
+        self.assertIsNone(protocol["evaluation"]["memory_train_samples"])
         self.assertEqual(protocol["extractor"]["id"], "mnist_cnn_v1")
         self.assertIn("preprocessing", protocol["extractor"])
         self.assertTrue(protocol["extractor"]["preprocessing"])
@@ -425,6 +431,39 @@ class ProtocolLockTest(unittest.TestCase):
         for entry in skipped:
             self.assertEqual(entry["status"], "not_evaluable")
             self.assertIn("d_used_ge_D_no_normal_space", entry["reason"])
+
+
+class GeometrySelectionTest(unittest.TestCase):
+    def test_selection_prefers_referenced_geometry_and_binding(self) -> None:
+        unused = {
+            "geometry_id": "aaa_unused",
+            "geometry_dir": "/tmp/aaa_unused",
+            "status": "ok",
+            "codec_id": "codec_a",
+            "normalization_id": "norm_a",
+            "split_id": "split_a",
+        }
+        used = {
+            "geometry_id": "zzz_used",
+            "geometry_dir": "/tmp/zzz_used",
+            "status": "ok",
+            "codec_id": "codec_b",
+            "normalization_id": "norm_b",
+            "split_id": "split_b",
+        }
+        selected = select_geometry_summary(
+            [unused, used], referenced_ids={"zzz_used": 3}
+        )
+        self.assertEqual(selected["geometry_id"], "zzz_used")
+        selected_binding = select_geometry_summary(
+            [unused, used],
+            codec_id="codec_b",
+            normalization_id="norm_b",
+            split_id="split_b",
+        )
+        self.assertEqual(selected_binding["geometry_id"], "zzz_used")
+        selected_default = select_geometry_summary([unused, used])
+        self.assertEqual(selected_default["geometry_id"], "aaa_unused")
 
 
 if __name__ == "__main__":

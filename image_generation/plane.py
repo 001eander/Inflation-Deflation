@@ -25,7 +25,7 @@ from typing import Any
 import numpy as np
 import torch
 
-from .common import resolve_device
+from .common import resolve_device, seed_value
 from .realnvp import (
     RealNVP,
     check_roundtrip,
@@ -43,8 +43,6 @@ from .updates import (
     normal_score_update,
     tangent_project,
 )
-
-_SEED_MODULUS = 2**32
 
 DEFAULT_PLANE_CONFIG: dict[str, Any] = {
     "dim": 4,
@@ -71,10 +69,6 @@ DEFAULT_PLANE_CONFIG: dict[str, Any] = {
     "analytic_tolerance": 1e-8,
     "roundtrip_tolerance": 1e-6,
 }
-
-
-def _seed_value(seed: int, offset: int = 0) -> int:
-    return (int(seed) + int(offset)) % _SEED_MODULUS
 
 
 def _max_abs_np(values: np.ndarray) -> float:
@@ -151,7 +145,7 @@ def make_affine_plane(
             f"make_affine_plane requires 1 <= intrinsic_dim < dim, got "
             f"dim={dim}, intrinsic_dim={intrinsic_dim}"
         )
-    rng = np.random.default_rng(_seed_value(seed))
+    rng = np.random.default_rng(seed_value(seed))
     raw = rng.normal(size=(dim, intrinsic_dim))
     basis, triangular = np.linalg.qr(raw)
     diagonal = np.diag(triangular)
@@ -180,7 +174,7 @@ def sample_plane_points(
     tangent_std = float(tangent_std)
     if tangent_std < 0.0:
         raise ValueError(f"tangent_std must be non-negative, got {tangent_std}")
-    rng = np.random.default_rng(_seed_value(seed))
+    rng = np.random.default_rng(seed_value(seed))
     coordinates = rng.normal(0.0, tangent_std, size=(n_samples, plane.intrinsic_dim))
     return plane.mean + coordinates @ plane.tangent_basis.T
 
@@ -204,7 +198,7 @@ def sample_inflated_plane_points(
     tangent_std = float(tangent_std)
     if tangent_std < 0.0:
         raise ValueError(f"tangent_std must be non-negative, got {tangent_std}")
-    rng = np.random.default_rng(_seed_value(seed))
+    rng = np.random.default_rng(seed_value(seed))
     coordinates = rng.normal(0.0, tangent_std, size=(n_samples, plane.intrinsic_dim))
     clean = plane.mean + coordinates @ plane.tangent_basis.T
     epsilon = rng.normal(size=(n_samples, plane.dim))
@@ -244,15 +238,15 @@ def plane_noise_statistics(
             f"tolerance_sigmas must be non-negative, got {tolerance_sigmas}"
         )
 
-    clean_rng = np.random.default_rng(_seed_value(seed))
+    clean_rng = np.random.default_rng(seed_value(seed))
     coordinates = clean_rng.normal(
         0.0, float(tangent_std), size=(n_samples, plane.intrinsic_dim)
     )
     clean = plane.mean + coordinates @ plane.tangent_basis.T
-    epsilon_iid = np.random.default_rng(_seed_value(seed, 1)).normal(
+    epsilon_iid = np.random.default_rng(seed_value(seed, 1)).normal(
         size=(n_samples, plane.dim)
     )
-    epsilon_nid = np.random.default_rng(_seed_value(seed, 2)).normal(
+    epsilon_nid = np.random.default_rng(seed_value(seed, 2)).normal(
         size=(n_samples, plane.dim)
     )
     sigma2_nid = matched_energy_variance(sigma2_iid, plane.dim, plane.intrinsic_dim)
@@ -601,7 +595,7 @@ def train_plane_flow(
         raise ValueError(f"learning_rate must be positive, got {learning_rate}")
     resolved_dtype = _resolve_dtype(dtype)
     resolved_device = _resolve_torch_device(device)
-    model_seed = _seed_value(seed)
+    model_seed = seed_value(seed)
     model = RealNVP(
         dim=dim,
         n_layers=n_layers,
@@ -620,7 +614,7 @@ def train_plane_flow(
     else:
         effective_batch = requested_batch
     generator = torch.Generator(device="cpu")
-    generator.manual_seed(_seed_value(seed, 1))
+    generator.manual_seed(seed_value(seed, 1))
     permutation = torch.randperm(n_samples, generator=generator)
     position = 0
     losses: list[float] = []
@@ -787,18 +781,18 @@ def run_plane_diagnostics(
     resolved_dtype = _resolve_dtype(merged.get("dtype", "float64"))
 
     seeds = {
-        "geometry": _seed_value(seed, 0),
-        "noise_energy": _seed_value(seed, 1000),
-        "analytic_nid": _seed_value(seed, 2000),
-        "train_nid": _seed_value(seed, 3000),
-        "test_nid": _seed_value(seed, 4000),
-        "train_iid": _seed_value(seed, 5000),
-        "test_iid": _seed_value(seed, 6000),
-        "model_d": _seed_value(seed, 7000),
-        "model_b": _seed_value(seed, 8000),
-        "base_eps": _seed_value(seed, 9000),
-        "fd_d": _seed_value(seed, 10000),
-        "fd_b": _seed_value(seed, 11000),
+        "geometry": seed_value(seed, 0),
+        "noise_energy": seed_value(seed, 1000),
+        "analytic_nid": seed_value(seed, 2000),
+        "train_nid": seed_value(seed, 3000),
+        "test_nid": seed_value(seed, 4000),
+        "train_iid": seed_value(seed, 5000),
+        "test_iid": seed_value(seed, 6000),
+        "model_d": seed_value(seed, 7000),
+        "model_b": seed_value(seed, 8000),
+        "base_eps": seed_value(seed, 9000),
+        "fd_d": seed_value(seed, 10000),
+        "fd_b": seed_value(seed, 11000),
     }
 
     plane = make_affine_plane(dim, intrinsic_dim, seed=seeds["geometry"])
@@ -896,7 +890,7 @@ def run_plane_diagnostics(
     )
 
     base_generator = torch.Generator(device="cpu")
-    base_generator.manual_seed(_seed_value(seeds["base_eps"], 1))
+    base_generator.manual_seed(seed_value(seeds["base_eps"], 1))
     base_eps = torch.randn(
         (int(merged["base_samples"]), plane.dim),
         generator=base_generator,

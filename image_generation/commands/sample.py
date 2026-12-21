@@ -26,6 +26,8 @@ from image_generation.common import (
     atomic_save_npy,
     atomic_save_npz,
     format_float,
+    format_problems,
+    is_completed_run,
     resolve_device,
 )
 from image_generation.denoise import (
@@ -67,31 +69,6 @@ from image_generation.sampling import (
     save_shared_y_batch,
 )
 from image_generation.updates import tangent_project
-
-
-def _is_completed_run(run_dir: Path) -> bool:
-    manifest_path = run_dir / "manifest.json"
-    if not manifest_path.is_file():
-        return False
-    try:
-        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    except Exception:  # noqa: BLE001 - corrupt manifest is not a completed run
-        return False
-    return manifest.get("status") == "ok"
-
-
-def _format_problems(problems: list[dict[str, Any]]) -> str:
-    rendered = []
-    for problem in problems:
-        kind = problem.get("kind", "problem")
-        detail = (
-            problem.get("path")
-            or problem.get("file")
-            or problem.get("artifact_id")
-            or ""
-        )
-        rendered.append(f"{kind}:{detail}" if detail else str(kind))
-    return "; ".join(rendered) if rendered else "unknown"  # pragma: no cover
 
 
 def _validate_flow_id(flow_id: str) -> str:
@@ -918,16 +895,16 @@ def _handle_geometric_sample(args: argparse.Namespace) -> int:
     active_targets: list[dict[str, Any]] = []
     for target in targets:
         run_dir = target["run_dir"]
-        if args.skip_existing and not args.force and _is_completed_run(run_dir):
+        if args.skip_existing and not args.force and is_completed_run(run_dir):
             report = verify_run(run_dir)
             if not report["ok"]:
                 raise FlowError(
                     f"existing sample run {run_dir} has invalid artifacts: "
-                    f"{_format_problems(report['problems'])}"
+                    f"{format_problems(report['problems'])}"
                 )
             print(f"skipping existing completed sample run: {run_dir}")
             continue
-        if not args.force and _is_completed_run(run_dir):
+        if not args.force and is_completed_run(run_dir):
             raise FlowError(
                 f"sample run {target['run_id']} at {run_dir} already completed "
                 f"(use --force or --skip-existing)"
@@ -2396,16 +2373,16 @@ def _handle_nid_sample(args: argparse.Namespace) -> int:
     active_targets: list[dict[str, Any]] = []
     for target in targets:
         run_dir = target["run_dir"]
-        if args.skip_existing and not args.force and _is_completed_run(run_dir):
+        if args.skip_existing and not args.force and is_completed_run(run_dir):
             report = verify_run(run_dir)
             if not report["ok"]:
                 raise FlowError(
                     f"existing sample run {run_dir} has invalid artifacts: "
-                    f"{_format_problems(report['problems'])}"
+                    f"{format_problems(report['problems'])}"
                 )
             print(f"skipping existing completed sample run: {run_dir}")
             continue
-        if not args.force and _is_completed_run(run_dir):
+        if not args.force and is_completed_run(run_dir):
             raise FlowError(
                 f"sample run {target['run_id']} at {run_dir} already completed "
                 "(use --force or --skip-existing)"
@@ -3634,12 +3611,12 @@ def _handle_sample(args: argparse.Namespace) -> int:
         f"sample_seed{sample_seed}_n{n_samples}_{split}"
     )
 
-    if args.skip_existing and not args.force and _is_completed_run(run_dir):
+    if args.skip_existing and not args.force and is_completed_run(run_dir):
         report = verify_run(run_dir)
         if not report["ok"]:
             raise FlowError(
                 f"existing sample run {run_dir} has invalid artifacts: "
-                f"{_format_problems(report['problems'])}"
+                f"{format_problems(report['problems'])}"
             )
         print(f"skipping existing completed sample run: {run_dir}")
         return 0

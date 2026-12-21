@@ -18,7 +18,15 @@ from image_generation.artifacts import (
     read_manifest_tsv,
     verify_run,
 )
-from image_generation.common import atomic_save_npy, config_hash
+from image_generation.common import (
+    atomic_save_npy,
+    config_hash,
+    format_problems,
+    is_completed_run,
+    json_safe,
+    positive_int,
+    seed_value,
+)
 from image_generation.updates import (
     empirical_mean_squared_perturbation,
     expected_mean_squared_perturbation,
@@ -260,6 +268,49 @@ class UpdateMathTest(unittest.TestCase):
             self.assertAlmostEqual(
                 float(np.linalg.norm(projected[idx] @ basis)), 0.0, places=10
             )
+
+
+class CommonHelperTest(unittest.TestCase):
+    def test_shared_helpers_preserve_behaviour(self) -> None:
+        self.assertEqual(
+            format_problems(
+                [
+                    {"kind": "missing", "path": "/tmp/a"},
+                    {"kind": "corrupt", "artifact_id": "metrics"},
+                    {"kind": "plain"},
+                ]
+            ),
+            "missing:/tmp/a; corrupt:metrics; plain",
+        )
+        self.assertEqual(format_problems([]), "unknown")
+        self.assertEqual(positive_int(3, "n"), 3)
+        with self.assertRaises(ValueError):
+            positive_int(0, "n")
+        with self.assertRaises(ValueError):
+            positive_int(-1, "n")
+        self.assertEqual(positive_int(0, "n", allow_zero=True), 0)
+        with self.assertRaises(TypeError):
+            positive_int(1.5, "n", require_int_type=True)
+        with self.assertRaises(ValueError):
+            positive_int(0, "n", require_int_type=True)
+        self.assertEqual(
+            positive_int(0, "n", allow_zero=True, require_int_type=True), 0
+        )
+        self.assertEqual(seed_value(7, 3), 10)
+        self.assertEqual(seed_value((2**32) - 1, 2), 1)
+        self.assertEqual(json_safe({"a": np.int64(2), "b": None}), {"a": 2, "b": None})
+        self.assertIsNone(json_safe(float("nan"), non_finite_none=True))
+        with tempfile.TemporaryDirectory() as tmp:
+            run_dir = Path(tmp) / "run"
+            self.assertFalse(is_completed_run(run_dir))
+            run_dir.mkdir()
+            (run_dir / "manifest.json").write_text('{"status": "ok"}', encoding="utf-8")
+            self.assertTrue(is_completed_run(run_dir))
+            self.assertFalse(
+                is_completed_run(run_dir, allowed_statuses=("not_evaluable",))
+            )
+            (run_dir / "manifest.json").write_text("{corrupt", encoding="utf-8")
+            self.assertFalse(is_completed_run(run_dir))
 
 
 if __name__ == "__main__":

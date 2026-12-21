@@ -10,13 +10,16 @@ import numpy as np
 from PIL import Image
 
 from image_generation.neighbors import (
+    MemoryDistanceResult,
     NeighborError,
     analyze_memory,
+    build_neighbor_index,
     detect_memory_cases,
     ks_distance,
     memory_check_from_features,
     nearest_neighbor_distance_stats,
     nearest_neighbor_search,
+    query_neighbor_index,
     render_memory_distance_plot,
     render_memory_examples_png,
     verify_id_library,
@@ -32,6 +35,21 @@ class NeighborsUnitTest(unittest.TestCase):
             result["distances"], [[1.0, 9.0], [2.0, 8.0], [10.0, 20.0]], atol=1e-12
         )
         np.testing.assert_array_equal(result["indices"], [[0, 1], [2, 1], [2, 1]])
+        chunked = nearest_neighbor_search(
+            queries, library, k=2, chunk_size=1, context="chunked nn"
+        )
+        np.testing.assert_array_equal(chunked["distances"], result["distances"])
+        np.testing.assert_array_equal(chunked["indices"], result["indices"])
+        index = build_neighbor_index(library, context="indexed nn")
+        indexed = query_neighbor_index(
+            index, queries, k=2, chunk_size=2, context="indexed nn"
+        )
+        np.testing.assert_array_equal(indexed["distances"], result["distances"])
+        np.testing.assert_array_equal(indexed["indices"], result["indices"])
+        with self.assertRaises(NeighborError):
+            nearest_neighbor_search(queries, library, k=2, chunk_size=0)
+        with self.assertRaises(NeighborError):
+            query_neighbor_index(index, queries, k=0)
         stats = nearest_neighbor_distance_stats(result["distances"][:, 0])
         self.assertEqual(stats["count"], 3)
         self.assertAlmostEqual(stats["min"], 1.0)
@@ -210,6 +228,42 @@ class NeighborsUnitTest(unittest.TestCase):
                 train_features,
                 train_ids=train_ids[:-1],
                 heldout_ids=heldout_ids,
+            )
+        # Reusing precomputed held-out neighbors and a shared k-d tree yields
+        # bit-identical reports, and invalid cached references are rejected.
+        heldout_nn = nearest_neighbor_search(heldout_features, train_features, k=1)
+        cached_heldout = MemoryDistanceResult(
+            distances=heldout_nn["distances"][:, 0],
+            neighbor_indices=heldout_nn["indices"][:, 0],
+            neighbor_ids=train_ids[heldout_nn["indices"][:, 0]],
+        )
+        cached_analysis = analyze_memory(
+            generated_features,
+            heldout_features,
+            train_features,
+            train_ids=train_ids,
+            heldout_ids=heldout_ids,
+            generated_sample_ids=generated_ids,
+            memory_quantile=0.05,
+            max_cases=3,
+            extractor_info=extractor_info,
+            train_index=build_neighbor_index(train_features),
+            heldout_result=cached_heldout,
+            chunk_size=2,
+        )
+        self.assertEqual(cached_analysis.report, report)
+        with self.assertRaises(NeighborError):
+            analyze_memory(
+                generated_features,
+                heldout_features,
+                train_features,
+                train_ids=train_ids,
+                heldout_ids=heldout_ids,
+                heldout_result=MemoryDistanceResult(
+                    distances=cached_heldout.distances[:-1],
+                    neighbor_indices=cached_heldout.neighbor_indices,
+                    neighbor_ids=cached_heldout.neighbor_ids,
+                ),
             )
         with self.assertRaises(NeighborError):
             analyze_memory(

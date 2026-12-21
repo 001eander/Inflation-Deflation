@@ -38,7 +38,12 @@ from .codec import (
     load_normalization,
     state_dict_weights_hash,
 )
-from .common import config_hash, format_float, resolve_device
+from .common import (
+    config_hash,
+    format_float,
+    positive_int,
+    resolve_device,
+)
 from .realnvp import (
     CHECKPOINT_FORMAT,
     CHECKPOINT_VERSION,
@@ -203,8 +208,8 @@ def iid_val_noise_seed(noise_seed: int) -> int:
 
 def make_iid_noise(n_samples: int, dim: int, *, noise_seed: int) -> np.ndarray:
     """Draw deterministic standard-Gaussian IID noise on CPU (``float32``)."""
-    n = _positive_int(n_samples, "n_samples")
-    d = _positive_int(dim, "dim")
+    n = positive_int(n_samples, "n_samples", error_cls=FlowError)
+    d = positive_int(dim, "dim", error_cls=FlowError)
     if isinstance(noise_seed, bool) or int(noise_seed) < 0:
         raise FlowError(
             f"noise_seed must be a non-negative integer, got {noise_seed!r}"
@@ -598,12 +603,6 @@ def _validate_latent_batch(
     return array
 
 
-def _positive_int(value: Any, name: str) -> int:
-    if isinstance(value, bool) or int(value) < 1:
-        raise FlowError(f"{name} must be a positive integer, got {value!r}")
-    return int(value)
-
-
 def _finite_float(
     value: Any, name: str, *, minimum: float | None = None, strict: bool = False
 ) -> float:
@@ -742,10 +741,10 @@ def train_flow(
             f"unsupported inflation={inflation!r}; "
             "only inflation='none' (A), 'iid' (B) and 'nid' (D) are supported"
         )
-    epochs = _positive_int(epochs, "epochs")
-    batch_size = _positive_int(batch_size, "batch_size")
+    epochs = positive_int(epochs, "epochs", error_cls=FlowError)
+    batch_size = positive_int(batch_size, "batch_size", error_cls=FlowError)
     if max_steps is not None:
-        max_steps = _positive_int(max_steps, "max_steps")
+        max_steps = positive_int(max_steps, "max_steps", error_cls=FlowError)
     learning_rate = _finite_float(
         learning_rate, "learning_rate", minimum=0.0, strict=True
     )
@@ -1250,7 +1249,7 @@ def flow_nll_per_dim(
 ) -> float:
     """Full change-of-variables NLL per dimension for a batch of latents."""
     model = _resolve_flow_model(flow)
-    batch_size = _positive_int(batch_size, "batch_size")
+    batch_size = positive_int(batch_size, "batch_size", error_cls=FlowError)
     array = _as_numpy(data, name="data", context=context)
     if array.ndim == 1:
         array = array.reshape(1, -1)
@@ -1287,7 +1286,7 @@ def flow_score(
 ) -> np.ndarray:
     """Input gradient ``grad_x log q_theta(x)`` including the logdet term."""
     model = _resolve_flow_model(flow)
-    batch_size = _positive_int(batch_size, "batch_size")
+    batch_size = positive_int(batch_size, "batch_size", error_cls=FlowError)
     array = _as_numpy(data, name="data", context=context)
     if array.ndim == 1:
         if array.shape[0] != model.dim:

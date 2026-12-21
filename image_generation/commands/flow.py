@@ -19,7 +19,12 @@ from image_generation.artifacts import (
     RunContext,
     verify_run,
 )
-from image_generation.common import format_float, resolve_device
+from image_generation.common import (
+    format_float,
+    format_problems,
+    is_completed_run,
+    resolve_device,
+)
 from image_generation.denoise import (
     DenoiseError,
     estimate_generation_geometry,
@@ -43,31 +48,6 @@ from image_generation.flows import (
     train_flow,
 )
 from image_generation.latent_geometry import resolve_geometry_dir
-
-
-def _is_completed_run(run_dir: Path) -> bool:
-    manifest_path = run_dir / "manifest.json"
-    if not manifest_path.is_file():
-        return False
-    try:
-        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    except Exception:  # noqa: BLE001 - corrupt manifest is not a completed run
-        return False
-    return manifest.get("status") == "ok"
-
-
-def _format_problems(problems: list[dict[str, Any]]) -> str:
-    rendered = []
-    for problem in problems:
-        kind = problem.get("kind", "problem")
-        detail = (
-            problem.get("path")
-            or problem.get("file")
-            or problem.get("artifact_id")
-            or ""
-        )
-        rendered.append(f"{kind}:{detail}" if detail else str(kind))
-    return "; ".join(rendered) if rendered else "unknown"  # pragma: no cover
 
 
 def _validate_flow_id(flow_id: str) -> str:
@@ -170,12 +150,12 @@ def _handle_train_flow(args: argparse.Namespace) -> int:
     run_id = flow_id
 
     reuse_existing = zero_variance_alias or (args.skip_existing and not args.force)
-    if reuse_existing and _is_completed_run(run_dir):
+    if reuse_existing and is_completed_run(run_dir):
         report = verify_run(run_dir)
         if not report["ok"]:
             raise FlowError(
                 f"existing flow run {run_dir} has invalid artifacts: "
-                f"{_format_problems(report['problems'])}"
+                f"{format_problems(report['problems'])}"
             )
         suffix = " (variance 0 reuses group A)" if zero_variance_alias else ""
         print(f"skipping existing completed flow run: {run_dir}{suffix}")
@@ -1072,12 +1052,12 @@ def _handle_train_nid_flow(
         return 0
 
     assert sigma2_actual is not None
-    if _is_completed_run(flow_dir) and not args.force:
+    if is_completed_run(flow_dir) and not args.force:
         report = verify_run(flow_dir)
         if not report["ok"]:
             raise FlowError(
                 f"existing flow run {flow_dir} has invalid artifacts: "
-                f"{_format_problems(report['problems'])}"
+                f"{format_problems(report['problems'])}"
             )
         existing_manifest_path = flow_dir / "manifest.json"
         existing_geometry_id = None
