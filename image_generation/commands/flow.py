@@ -17,12 +17,14 @@ from image_generation.artifacts import (
     RunContext,
     verify_run,
 )
-from image_generation.common import resolve_device
+from image_generation.common import format_float, resolve_device
 from image_generation.flows import (
     FLOW_CHECKPOINT_FILENAME,
     FlowError,
     default_flow_id,
     flow_nll_per_dim,
+    iid_val_noise_seed,
+    inflate_iid_latents,
     load_codec_artifacts,
     load_flow,
     normalize_dataset_name,
@@ -63,23 +65,70 @@ def _validate_flow_id(flow_id: str) -> str:
     return token
 
 
+def _resolve_inflation_request(
+    inflation_value: Any, sig2_value: Any
+) -> tuple[str, str, float, bool]:
+    """Normalize CLI inflation/sig2 into (inflation, group, sig2, zero_alias)."""
+    requested_inflation = str(inflation_value)
+    if requested_inflation not in ("none", "iid"):
+        raise FlowError(
+            f"inflation={requested_inflation!r} is not implemented in this ticket; "
+            "only inflation='none' (A) and 'iid' (B) are supported"
+        )
+    if requested_inflation == "none":
+        if sig2_value is not None:
+            value = float(sig2_value)
+            if not np.isfinite(value) or value < 0.0:
+                raise FlowError(
+                    f"--variance/--sig2 must be finite and non-negative, got {sig2_value!r}"
+                )
+            if value != 0.0:
+                raise FlowError(
+                    "inflation='none' requires --variance/--sig2 0 or omitted; "
+                    "use --inflation iid for positive variance"
+                )
+        return "none", "A", 0.0, False
+    if sig2_value is None:
+        raise FlowError("inflation='iid' requires --variance/--sig2")
+    value = float(sig2_value)
+    if not np.isfinite(value) or value < 0.0:
+        raise FlowError(
+            f"--variance/--sig2 must be finite and non-negative, got {sig2_value!r}"
+        )
+    if value == 0.0:
+        return "none", "A", 0.0, True
+    return "iid", "B", float(value), False
+
+
 def _handle_train_flow(args: argparse.Namespace) -> int:
     dataset = normalize_dataset_name(args.dataset)
     latent_dim = int(args.latent_dim)
     seed = int(args.seed)
-    inflation = str(args.inflation)
-    if inflation != "none":
-        raise FlowError(
-            f"inflation={inflation!r} is not implemented in this ticket; "
-            "only inflation='none' (group A) is supported"
-        )
+    requested_inflation = str(args.inflation)
+    requested_sig2 = getattr(args, "sig2", None)
+    inflation, group, sig2_ref, zero_variance_alias = _resolve_inflation_request(
+        requested_inflation, requested_sig2
+    )
+    noise_seed_arg = getattr(args, "noise_seed", None)
+    if noise_seed_arg is None:
+        noise_seed_base = int(seed)
+    else:
+        if int(noise_seed_arg) < 0:
+            raise FlowError(
+                f"--noise-seed must be non-negative, got {noise_seed_arg!r}"
+            )
+        noise_seed_base = int(noise_seed_arg)
+    noise_train_seed = noise_seed_base if inflation == "iid" else None
+    noise_val_seed = iid_val_noise_seed(noise_seed_base) if inflation == "iid" else None
     output_root = Path(args.output_root)
     logs_root = Path(args.logs_root)
     layout = Layout(output_root)
     flow_id = _validate_flow_id(
         args.flow_id
         if args.flow_id is not None
-        else default_flow_id(dataset, latent_dim, seed, inflation=inflation)
+        else default_flow_id(
+            dataset, latent_dim, seed, inflation=inflation, sig2=sig2_ref
+        )
     )
     run_dir = layout.flow_dir(dataset, latent_dim, seed, flow_id)
     run_id = flow_id
@@ -89,14 +138,16 @@ def _handle_train_flow(args: argparse.Namespace) -> int:
         else layout.codec_dir(dataset, latent_dim, seed)
     )
 
-    if args.skip_existing and not args.force and _is_completed_run(run_dir):
+    reuse_existing = zero_variance_alias or (args.skip_existing and not args.force)
+    if reuse_existing and _is_completed_run(run_dir):
         report = verify_run(run_dir)
         if not report["ok"]:
             raise FlowError(
                 f"existing flow run {run_dir} has invalid artifacts: "
                 f"{_format_problems(report['problems'])}"
             )
-        print(f"skipping existing completed flow run: {run_dir}")
+        suffix = " (variance 0 reuses group A)" if zero_variance_alias else ""
+        print(f"skipping existing completed flow run: {run_dir}{suffix}")
         return 0
 
     resolved_device = None
@@ -118,7 +169,11 @@ def _handle_train_flow(args: argparse.Namespace) -> int:
             "split_seed": codec_artifacts.split_seed,
             "ae_seed": codec_artifacts.ae_seed,
             "flow_seed": seed,
-            "noise_seed": seed,
+            "val_seed": seed,
+            "validation_seed": seed,
+            "noise_seed": noise_seed_base,
+            "noise_train_seed": noise_train_seed,
+            "noise_val_seed": noise_val_seed,
             "sample_seed": seed,
             "eval_seed": seed,
         }
@@ -133,7 +188,11 @@ def _handle_train_flow(args: argparse.Namespace) -> int:
             "split_seed": None,
             "ae_seed": None,
             "flow_seed": seed,
-            "noise_seed": seed,
+            "val_seed": seed,
+            "validation_seed": seed,
+            "noise_seed": noise_seed_base,
+            "noise_train_seed": noise_train_seed,
+            "noise_val_seed": noise_val_seed,
             "sample_seed": seed,
             "eval_seed": seed,
         }
@@ -152,7 +211,15 @@ def _handle_train_flow(args: argparse.Namespace) -> int:
         "seeds": seeds,
         "flow_id": flow_id,
         "inflation": inflation,
-        "group": "A",
+        "group": group,
+        "requested_inflation": requested_inflation,
+        "requested_sig2": requested_sig2,
+        "zero_variance_alias": bool(zero_variance_alias),
+        "sig2_ref": float(sig2_ref),
+        "sig2_actual": float(sig2_ref) if inflation == "iid" else 0.0,
+        "noise_seed": noise_seed_base,
+        "noise_train_seed": noise_train_seed,
+        "noise_val_seed": noise_val_seed,
         "codec_dir": str(codec_dir),
         **lineage,
         "max_steps": args.max_steps,
@@ -168,7 +235,11 @@ def _handle_train_flow(args: argparse.Namespace) -> int:
         "max_train_samples": args.max_train_samples,
         "max_val_samples": args.max_val_samples,
         "device": str(args.device),
-        "target_distribution": "normalized_train_latents",
+        "target_distribution": (
+            "normalized_train_latents"
+            if inflation == "none"
+            else f"iid_inflated_normalized_train_latents_sig2_{format_float(sig2_ref)}"
+        ),
         "validation_metric": "val_nll_per_dim",
     }
     inputs: dict[str, Any] = {
@@ -223,8 +294,16 @@ def _handle_train_flow(args: argparse.Namespace) -> int:
                 "flow_id": flow_id,
                 "dataset": dataset,
                 "D": latent_dim,
-                "group": "A",
+                "group": group,
                 "inflation": inflation,
+                "requested_inflation": requested_inflation,
+                "requested_sig2": requested_sig2,
+                "zero_variance_alias": bool(zero_variance_alias),
+                "sig2_ref": float(sig2_ref),
+                "sig2_actual": float(sig2_ref) if inflation == "iid" else 0.0,
+                "noise_seed": noise_seed_base,
+                "noise_train_seed": noise_train_seed,
+                "noise_val_seed": noise_val_seed,
                 "codec_id": codec_artifacts.codec_id,
                 "codec_weights_hash": codec_artifacts.weights_hash,
                 "normalization_id": codec_artifacts.normalization_id,
@@ -236,7 +315,6 @@ def _handle_train_flow(args: argparse.Namespace) -> int:
                 "input_shape": list(codec_artifacts.input_shape),
                 "n_train": len(train_data),
                 "n_val": len(val_data),
-                "target_distribution": "normalized_train_latents",
             }
             started = time.perf_counter()
             result = train_flow(
@@ -256,6 +334,8 @@ def _handle_train_flow(args: argparse.Namespace) -> int:
                 device=resolved_device,
                 grad_clip=args.grad_clip,
                 inflation=inflation,
+                sig2=sig2_ref if inflation == "iid" else None,
+                noise_seed=noise_seed_base,
                 flow_id=flow_id,
                 metadata=flow_metadata,
             )
@@ -273,9 +353,18 @@ def _handle_train_flow(args: argparse.Namespace) -> int:
 
             reload_started = time.perf_counter()
             reloaded = load_flow(checkpoint_path)
+            val_check_data = val_data
+            if inflation == "iid":
+                assert noise_val_seed is not None
+                val_check_data = inflate_iid_latents(
+                    val_data,
+                    sig2=float(sig2_ref),
+                    noise_seed=int(noise_val_seed),
+                    context=f"checkpoint reload validation target {run_id}",
+                )
             reloaded_val_nll = flow_nll_per_dim(
                 reloaded,
-                val_data,
+                val_check_data,
                 context=f"checkpoint reload verification {run_id}",
             )
             nll_diff = abs(reloaded_val_nll - result.best_val_nll_per_dim)
@@ -304,6 +393,11 @@ def _handle_train_flow(args: argparse.Namespace) -> int:
             )
             history_doc = {
                 "flow_id": flow_id,
+                "group": group,
+                "inflation": inflation,
+                "sig2_ref": float(sig2_ref),
+                "sig2_actual": result.metadata["sig2_actual"],
+                "model_id": result.metadata["model_id"],
                 "history": result.history,
                 "best_epoch": result.best_epoch,
                 "best_val_nll_per_dim": result.best_val_nll_per_dim,
@@ -326,8 +420,39 @@ def _handle_train_flow(args: argparse.Namespace) -> int:
                 "dataset": dataset,
                 "D": latent_dim,
                 "seed": seed,
-                "group": "A",
+                "group": group,
                 "inflation": inflation,
+                "requested_inflation": requested_inflation,
+                "requested_sig2": requested_sig2,
+                "zero_variance_alias": bool(zero_variance_alias),
+                "sig2_ref": result.metadata["sig2_ref"],
+                "sig2_actual": result.metadata["sig2_actual"],
+                "actual_directional_variance": result.metadata[
+                    "actual_directional_variance"
+                ],
+                "empirical_variance_per_dim": result.metadata[
+                    "empirical_variance_per_dim"
+                ],
+                "empirical_mean_squared_perturbation": result.metadata[
+                    "empirical_mean_squared_perturbation"
+                ],
+                "expected_mean_squared_perturbation": result.metadata[
+                    "expected_mean_squared_perturbation"
+                ],
+                "val_empirical_mean_squared_perturbation": result.metadata[
+                    "val_empirical_mean_squared_perturbation"
+                ],
+                "val_expected_mean_squared_perturbation": result.metadata[
+                    "val_expected_mean_squared_perturbation"
+                ],
+                "noise_seed": result.metadata["noise_seed"],
+                "noise_train_seed": result.metadata["noise_train_seed"],
+                "noise_val_seed": result.metadata["noise_val_seed"],
+                "noise_applied": result.metadata["noise_applied"],
+                "target_distribution": result.metadata["target_distribution"],
+                "val_target_distribution": result.metadata["val_target_distribution"],
+                "model_id": result.metadata["model_id"],
+                "training_config_hash": result.metadata["training_config_hash"],
                 "codec_id": codec_artifacts.codec_id,
                 "normalization_id": codec_artifacts.normalization_id,
                 "split_id": codec_artifacts.split_id,
@@ -355,8 +480,32 @@ def _handle_train_flow(args: argparse.Namespace) -> int:
                 dataset=dataset,
                 D=latent_dim,
                 seed=seed,
-                group="A",
+                group=group,
                 inflation=inflation,
+                requested_inflation=requested_inflation,
+                requested_sig2=requested_sig2,
+                zero_variance_alias=bool(zero_variance_alias),
+                sig2_ref=result.metadata["sig2_ref"],
+                sig2_actual=result.metadata["sig2_actual"],
+                actual_directional_variance=result.metadata[
+                    "actual_directional_variance"
+                ],
+                empirical_variance_per_dim=result.metadata[
+                    "empirical_variance_per_dim"
+                ],
+                empirical_mean_squared_perturbation=result.metadata[
+                    "empirical_mean_squared_perturbation"
+                ],
+                expected_mean_squared_perturbation=result.metadata[
+                    "expected_mean_squared_perturbation"
+                ],
+                noise_seed=result.metadata["noise_seed"],
+                noise_train_seed=result.metadata["noise_train_seed"],
+                noise_val_seed=result.metadata["noise_val_seed"],
+                target_distribution=result.metadata["target_distribution"],
+                model_id=result.metadata["model_id"],
+                training_config_hash=result.metadata["training_config_hash"],
+                checkpoint_reload=reload_report,
                 flow_id=flow_id,
                 codec_id=codec_artifacts.codec_id,
                 normalization_id=codec_artifacts.normalization_id,
@@ -401,6 +550,15 @@ def register(subparsers: argparse._SubParsersAction) -> None:
     parser.add_argument("--latent-dim", type=int, default=32)
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--inflation", default="none")
+    parser.add_argument(
+        "--variance",
+        "--sig2",
+        dest="sig2",
+        type=float,
+        default=None,
+        help="IID training variance sigma^2 (positive; 0 reuses group A)",
+    )
+    parser.add_argument("--noise-seed", type=int, default=None)
     parser.add_argument("--max-steps", type=int, default=None)
     parser.add_argument("--epochs", type=int, default=10)
     parser.add_argument("--batch-size", type=int, default=128)

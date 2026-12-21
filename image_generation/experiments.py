@@ -1,0 +1,1752 @@
+"""MNIST A–C pilot orchestration and strictly read-only summary generation.
+
+``run_mnist_pilot`` drives the existing CLI stages (extractor, codec, flows,
+sampling, evaluation) through the same public commands and then writes a
+read-only summary with paired A/B/C grids, a validation metric table and a
+deterministic recommendation.
+
+``summarize_pilot`` only reads the diagnostics output tree and writes its
+report under ``analysis_root``; it never trains models or modifies training
+artifacts.  Different target distributions (for example IID inflation at
+different variances) are tagged in the table, and negative log-likelihood is
+never ranked across different target distributions.
+"""
+
+from __future__ import annotations
+
+import json
+from collections import defaultdict
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+
+from .artifacts import (
+    DEFAULT_ANALYSIS_ROOT,
+    DEFAULT_OUTPUT_ROOT,
+    Layout,
+    find_run_dirs,
+    load_manifest,
+    rows_to_csv,
+    verify_run,
+)
+from .common import (
+    atomic_write_json,
+    format_float,
+    sanitize_token,
+)
+from .flows import default_flow_id, normalize_dataset_name
+from .metrics import MetricError, validate_metric_values
+from .sampling import (
+    make_base_batch_id,
+    make_sample_artifact_id,
+    make_y_batch_id,
+    save_paired_image_grid,
+)
+
+PRESET_MNIST_PILOT = "mnist-pilot"
+MNIST_PILOT_VARIANCES: tuple[float, ...] = (0.0, 1e-4, 1e-3, 1e-2, 1e-1)
+_GROUP_ORDER = {"A": 0, "B": 1, "C": 2}
+
+SUMMARY_CSV_COLUMNS: tuple[str, ...] = (
+    "split",
+    "variance",
+    "group",
+    "inflation",
+    "sig2_ref",
+    "sig2_actual",
+    "flow_id",
+    "target_distribution",
+    "nll_per_dim",
+    "sample_run_id",
+    "sample_status",
+    "evaluation_run_id",
+    "evaluation_status",
+    "extractor_id",
+    "extractor_version",
+    "frechet_distance",
+    "precision",
+    "recall",
+    "coverage",
+    "reconstruction_frechet_distance",
+    "n_samples",
+    "n_reference_samples",
+    "train_s",
+    "gradient_s",
+    "score_s",
+    "inverse_s",
+    "update_s",
+    "denormalize_s",
+    "decode_s",
+    "sampling_pipeline_s",
+    "e2e_s",
+    "base_batch_id",
+    "base_batch_sha256",
+    "y_batch_id",
+)
+
+NLL_POLICY: dict[str, Any] = {
+    "comparable_only_within_same_target_distribution": True,
+    "cross_variance_nll_ranking": False,
+    "note": (
+        "NLL is reported per flow tagged by target_distribution. A/B/C at "
+        "different training variances target different distributions, so NLL "
+        "is not ranked or used for cross-configuration recommendations."
+    ),
+}
+
+
+class ExperimentError(RuntimeError):
+    """Raised for invalid pilot configuration or orchestration failures."""
+
+
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
+
+
+def parse_variances(spec: Any) -> list[float]:
+    """Parse a comma-separated variance list; always include the 0 baseline."""
+    if spec is None:
+        values = list(MNIST_PILOT_VARIANCES)
+    elif isinstance(spec, str):
+        parts = [part.strip() for part in spec.split(",") if part.strip()]
+        if not parts:
+            raise ExperimentError("variances list must not be empty")
+        values = []
+        for part in parts:
+            try:
+                values.append(float(part))
+            except ValueError as exc:
+                raise ExperimentError(f"invalid variance {part!r}") from exc
+    else:
+        values = [float(value) for value in spec]
+    values = [float(value) for value in values]
+    if any(not np.isfinite(value) or value < 0.0 for value in values):
+        raise ExperimentError("variances must be finite and non-negative")
+    values = sorted(set(values))
+    if 0.0 not in values:
+        values = [0.0, *values]
+    return values
+
+
+def default_report_tag(dataset: str, latent_dim: int, seed: int) -> str:
+    return f"pilot_{normalize_dataset_name(dataset)}_D{int(latent_dim)}_seed{int(seed)}"
+
+
+def _format_problems(problems: list[dict[str, Any]]) -> str:
+    rendered = []
+    for problem in problems:
+        kind = problem.get("kind", "problem")
+        detail = (
+            problem.get("path")
+            or problem.get("file")
+            or problem.get("artifact_id")
+            or ""
+        )
+        rendered.append(f"{kind}:{detail}" if detail else str(kind))
+    return "; ".join(rendered) if rendered else "unknown"  # pragma: no cover
+
+
+def _finite_float_or_none(value: Any) -> float | None:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return number if np.isfinite(number) else None
+
+
+def _add_anomaly(
+    anomalies: list[dict[str, Any]],
+    kind: str,
+    *,
+    run_id: str,
+    run_dir: Path | str,
+    stage: str,
+    reason: str,
+    **extra: Any,
+) -> None:
+    entry: dict[str, Any] = {
+        "kind": str(kind),
+        "stage": str(stage),
+        "run_id": str(run_id),
+        "run_dir": str(run_dir),
+        "reason": str(reason),
+    }
+    for key, value in extra.items():
+        entry[key] = value
+    anomalies.append(entry)
+
+
+def _read_json_dict(path: Path) -> dict[str, Any]:
+    if not path.is_file():
+        return {}
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:  # noqa: BLE001 - corrupt JSON is reported by verify_run
+        return {}
+    return payload if isinstance(payload, dict) else {}
+
+
+def _timings_from(
+    manifest: dict[str, Any], metrics: dict[str, Any]
+) -> dict[str, float]:
+    raw = manifest.get("timings")
+    if not isinstance(raw, dict):
+        raw = metrics.get("timings")
+    if not isinstance(raw, dict):
+        raw = {}
+    timings: dict[str, float] = {}
+    for key, value in raw.items():
+        number = _finite_float_or_none(value)
+        if number is not None:
+            timings[str(key)] = float(number)
+    return timings
+
+
+def _scan_flow_records(
+    output_root: Path,
+    *,
+    dataset: str,
+    latent_dim: int,
+    seed: int,
+    anomalies: list[dict[str, Any]],
+) -> dict[str, dict[str, Any]]:
+    layout = Layout(output_root)
+    flow_root = (
+        layout.root / "flows" / dataset / f"D_{int(latent_dim)}" / f"seed_{int(seed)}"
+    )
+    flows: dict[str, dict[str, Any]] = {}
+    if not flow_root.is_dir():
+        return flows
+    for flow_dir in find_run_dirs(flow_root):
+        try:
+            manifest = load_manifest(flow_dir)
+        except Exception as exc:  # noqa: BLE001
+            _add_anomaly(
+                anomalies,
+                "corrupt_manifest",
+                run_id=flow_dir.name,
+                run_dir=flow_dir,
+                stage="flow",
+                reason=str(exc),
+            )
+            continue
+        flow_metrics = _read_json_dict(flow_dir / "flow_metrics.json")
+        flow_id = str(
+            manifest.get("flow_id") or flow_metrics.get("flow_id") or flow_dir.name
+        )
+        status = str(manifest.get("status", ""))
+        healthy = status == "ok"
+        if not healthy:
+            _add_anomaly(
+                anomalies,
+                "failed_flow",
+                run_id=flow_id,
+                run_dir=flow_dir,
+                stage="flow",
+                reason=str(manifest.get("reason") or f"status={status!r}"),
+            )
+        else:
+            report = verify_run(flow_dir)
+            if not report["ok"]:
+                healthy = False
+                _add_anomaly(
+                    anomalies,
+                    "invalid_artifacts",
+                    run_id=flow_id,
+                    run_dir=flow_dir,
+                    stage="flow",
+                    reason=_format_problems(report["problems"]),
+                )
+        timings = _timings_from(manifest, flow_metrics)
+        train_s = _finite_float_or_none(
+            manifest.get("train_seconds", timings.get("train_s"))
+        )
+        best_val_nll = manifest.get(
+            "best_val_nll_per_dim", flow_metrics.get("best_val_nll_per_dim")
+        )
+        target_distribution = manifest.get(
+            "target_distribution", flow_metrics.get("target_distribution")
+        )
+        record = {
+            "flow_id": flow_id,
+            "run_id": flow_id,
+            "run_dir": str(flow_dir),
+            "status": status,
+            "healthy": bool(healthy),
+            "group": manifest.get("group", flow_metrics.get("group")),
+            "inflation": manifest.get("inflation", flow_metrics.get("inflation")),
+            "sig2_ref": _finite_float_or_none(
+                manifest.get("sig2_ref", flow_metrics.get("sig2_ref"))
+            ),
+            "sig2_actual": _finite_float_or_none(
+                manifest.get("sig2_actual", flow_metrics.get("sig2_actual"))
+            ),
+            "model_id": manifest.get("model_id", flow_metrics.get("model_id")),
+            "training_config_hash": manifest.get(
+                "training_config_hash", flow_metrics.get("training_config_hash")
+            ),
+            "target_distribution": target_distribution,
+            "best_val_nll_per_dim": _finite_float_or_none(best_val_nll),
+            "train_s": train_s,
+            "weights_hash": manifest.get(
+                "flow_weights_hash", flow_metrics.get("weights_hash")
+            ),
+        }
+        if record["best_val_nll_per_dim"] is None and healthy:
+            _add_anomaly(
+                anomalies,
+                "nonfinite_flow_nll",
+                run_id=flow_id,
+                run_dir=flow_dir,
+                stage="flow",
+                reason=f"non-finite or missing best_val_nll_per_dim={best_val_nll!r}",
+            )
+        flows[flow_id] = record
+    return flows
+
+
+def _scan_sample_records(
+    output_root: Path,
+    *,
+    dataset: str,
+    latent_dim: int,
+    seed: int,
+    split_filter: str | None,
+    anomalies: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    layout = Layout(output_root)
+    sample_root = (
+        layout.root / "samples" / dataset / f"D_{int(latent_dim)}" / f"seed_{int(seed)}"
+    )
+    records: list[dict[str, Any]] = []
+    if not sample_root.is_dir():
+        return records
+    for sample_dir in find_run_dirs(sample_root):
+        try:
+            manifest = load_manifest(sample_dir)
+        except Exception as exc:  # noqa: BLE001
+            _add_anomaly(
+                anomalies,
+                "corrupt_manifest",
+                run_id=sample_dir.name,
+                run_dir=sample_dir,
+                stage="sample",
+                reason=str(exc),
+            )
+            continue
+        if manifest.get("stage") not in (None, "sample"):
+            continue
+        config_doc = _read_json_dict(sample_dir / "config.json")
+        config = (
+            config_doc.get("config")
+            if isinstance(config_doc.get("config"), dict)
+            else {}
+        )
+        sample_metrics = _read_json_dict(sample_dir / "sample_metrics.json")
+        sample_split = str(config.get("split", manifest.get("split", "")))
+        if split_filter is not None and sample_split != split_filter:
+            continue
+        run_id = str(manifest.get("run_id", sample_dir.name))
+        status = str(manifest.get("status", ""))
+        healthy = status == "ok"
+        if not healthy:
+            _add_anomaly(
+                anomalies,
+                "failed_sample",
+                run_id=run_id,
+                run_dir=sample_dir,
+                stage="sample",
+                reason=str(manifest.get("reason") or f"status={status!r}"),
+            )
+        else:
+            report = verify_run(sample_dir)
+            if not report["ok"]:
+                healthy = False
+                _add_anomaly(
+                    anomalies,
+                    "invalid_artifacts",
+                    run_id=run_id,
+                    run_dir=sample_dir,
+                    stage="sample",
+                    reason=_format_problems(report["problems"]),
+                )
+        timings = _timings_from(manifest, sample_metrics)
+        if sample_metrics and sample_metrics.get("finite") is False:
+            healthy = False
+            _add_anomaly(
+                anomalies,
+                "nonfinite_sample_metrics",
+                run_id=run_id,
+                run_dir=sample_dir,
+                stage="sample",
+                reason="sample_metrics finite=false",
+            )
+        group = str(config.get("group", manifest.get("group", "")))
+        sig2_ref = _finite_float_or_none(
+            config.get("sig2_ref", manifest.get("sig2_ref", 0.0))
+        )
+        record = {
+            "run_id": run_id,
+            "run_dir": str(sample_dir),
+            "status": status,
+            "healthy": bool(healthy),
+            "split": sample_split,
+            "group": group,
+            "inflation": str(config.get("inflation", manifest.get("inflation", ""))),
+            "sig2_ref": 0.0 if sig2_ref is None else float(sig2_ref),
+            "sig2_actual": _finite_float_or_none(
+                config.get("sig2_actual", manifest.get("sig2_actual", 0.0))
+            ),
+            "flow_id": str(config.get("flow_id", manifest.get("flow_id", ""))),
+            "flow_weights_hash": manifest.get(
+                "flow_weights_hash", config.get("flow_weights_hash")
+            ),
+            "flow_model_id": manifest.get("flow_model_id", config.get("flow_model_id")),
+            "base_batch_id": config.get("base_batch_id", manifest.get("base_batch_id")),
+            "base_batch_sha256": config.get(
+                "base_batch_sha256", manifest.get("base_batch_sha256")
+            ),
+            "y_batch_id": config.get("y_batch_id", manifest.get("y_batch_id")),
+            "artifact_id": config.get("artifact_id", manifest.get("artifact_id")),
+            "sample_seed": config.get("sample_seed", manifest.get("sample_seed")),
+            "n_samples": int(
+                config.get("n_samples", manifest.get("n_samples", 0)) or 0
+            ),
+            "timings": timings,
+            "latent_update": config.get(
+                "latent_update", sample_metrics.get("latent_update")
+            ),
+        }
+        records.append(record)
+    return records
+
+
+def _scan_evaluation_records(
+    output_root: Path,
+    *,
+    dataset: str,
+    latent_dim: int,
+    seed: int,
+    split_filter: str | None,
+    anomalies: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    layout = Layout(output_root)
+    eval_root = (
+        layout.root
+        / "evaluation"
+        / dataset
+        / f"D_{int(latent_dim)}"
+        / f"seed_{int(seed)}"
+    )
+    records: list[dict[str, Any]] = []
+    if not eval_root.is_dir():
+        return records
+    for eval_dir in find_run_dirs(eval_root):
+        try:
+            manifest = load_manifest(eval_dir)
+        except Exception as exc:  # noqa: BLE001
+            _add_anomaly(
+                anomalies,
+                "corrupt_manifest",
+                run_id=eval_dir.name,
+                run_dir=eval_dir,
+                stage="evaluate",
+                reason=str(exc),
+            )
+            continue
+        if manifest.get("stage") not in (None, "evaluate"):
+            continue
+        config_doc = _read_json_dict(eval_dir / "config.json")
+        config = (
+            config_doc.get("config")
+            if isinstance(config_doc.get("config"), dict)
+            else {}
+        )
+        split = str(config.get("split", manifest.get("split", "")))
+        if split_filter is not None and split != split_filter:
+            continue
+        eval_id = str(manifest.get("run_id", eval_dir.name))
+        status = str(manifest.get("status", ""))
+        healthy = status == "ok"
+        if not healthy:
+            _add_anomaly(
+                anomalies,
+                "failed_evaluation",
+                run_id=eval_id,
+                run_dir=eval_dir,
+                stage="evaluate",
+                reason=str(manifest.get("reason") or f"status={status!r}"),
+            )
+        else:
+            report = verify_run(eval_dir)
+            if not report["ok"]:
+                healthy = False
+                _add_anomaly(
+                    anomalies,
+                    "invalid_artifacts",
+                    run_id=eval_id,
+                    run_dir=eval_dir,
+                    stage="evaluate",
+                    reason=_format_problems(report["problems"]),
+                )
+        metrics: dict[str, Any] = {}
+        metrics_path = eval_dir / "metrics.json"
+        if not metrics_path.is_file():
+            if healthy:
+                _add_anomaly(
+                    anomalies,
+                    "missing_metrics",
+                    run_id=eval_id,
+                    run_dir=eval_dir,
+                    stage="evaluate",
+                    reason=f"missing metrics.json: {metrics_path}",
+                )
+            healthy = False
+        else:
+            try:
+                loaded = json.loads(metrics_path.read_text(encoding="utf-8"))
+                if not isinstance(loaded, dict):
+                    raise TypeError("metrics.json is not a dict")
+                metrics = loaded
+            except Exception as exc:  # noqa: BLE001
+                _add_anomaly(
+                    anomalies,
+                    "corrupt_metrics",
+                    run_id=eval_id,
+                    run_dir=eval_dir,
+                    stage="evaluate",
+                    reason=str(exc),
+                )
+                healthy = False
+            else:
+                try:
+                    validate_metric_values(
+                        metrics, context=f"summary evaluation {eval_id}"
+                    )
+                except MetricError as exc:
+                    healthy = False
+                    _add_anomaly(
+                        anomalies,
+                        "nonfinite_metrics",
+                        run_id=eval_id,
+                        run_dir=eval_dir,
+                        stage="evaluate",
+                        reason=str(exc),
+                    )
+                if metrics.get("finite") is False:
+                    healthy = False
+                    _add_anomaly(
+                        anomalies,
+                        "nonfinite_metrics",
+                        run_id=eval_id,
+                        run_dir=eval_dir,
+                        stage="evaluate",
+                        reason="metrics.json finite=false",
+                    )
+        records.append(
+            {
+                "evaluation_run_id": eval_id,
+                "evaluation_run_dir": str(eval_dir),
+                "evaluation_status": status,
+                "healthy": bool(healthy),
+                "split": split,
+                "metrics": metrics,
+                "config": config,
+                "manifest": manifest,
+            }
+        )
+    return records
+
+
+def _match_evaluation(
+    sample: dict[str, Any],
+    by_dir: dict[str, dict[str, Any]],
+    by_logical: dict[tuple[Any, ...], dict[str, Any]],
+) -> dict[str, Any] | None:
+    exact = by_dir.get(str(sample["run_dir"]))
+    if exact is not None:
+        return exact
+    key = (
+        sample["run_id"],
+        sample["group"],
+        sample["flow_id"],
+        round(float(sample["sig2_ref"]), 12),
+        sample["split"],
+    )
+    return by_logical.get(key)
+
+
+def _build_rows(
+    sample_records: list[dict[str, Any]],
+    flows: dict[str, dict[str, Any]],
+    eval_records: list[dict[str, Any]],
+    anomalies: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    healthy_evals = [
+        rec
+        for rec in sorted(
+            eval_records,
+            key=lambda rec: (
+                str(rec["evaluation_run_id"]),
+                str(rec["evaluation_run_dir"]),
+            ),
+        )
+        if rec["healthy"]
+    ]
+    by_dir: dict[str, dict[str, Any]] = {}
+    by_logical: dict[tuple[Any, ...], dict[str, Any]] = {}
+    for rec in healthy_evals:
+        metrics = rec["metrics"]
+        sample_dir = metrics.get("sample_run_dir") or rec["manifest"].get(
+            "sample_run_dir"
+        )
+        if sample_dir:
+            by_dir.setdefault(str(sample_dir), rec)
+        key = (
+            str(metrics.get("sample_run_id", rec["manifest"].get("sample_run_id", ""))),
+            str(metrics.get("group", rec["manifest"].get("group", ""))),
+            str(metrics.get("flow_id", rec["manifest"].get("flow_id", ""))),
+            round(
+                float(
+                    metrics.get("sig2_ref", rec["manifest"].get("sig2_ref", 0.0)) or 0.0
+                ),
+                12,
+            ),
+            str(metrics.get("split", rec["manifest"].get("split", ""))),
+        )
+        by_logical.setdefault(key, rec)
+
+    rows: list[dict[str, Any]] = []
+    for record in sample_records:
+        flow_rec = flows.get(record["flow_id"], {})
+        if record["healthy"] and record["flow_id"] and not flow_rec:
+            _add_anomaly(
+                anomalies,
+                "missing_flow_record",
+                run_id=record["run_id"],
+                run_dir=record["run_dir"],
+                stage="sample",
+                reason=f"flow_id={record['flow_id']} has no flow run record",
+            )
+        eval_rec = _match_evaluation(record, by_dir, by_logical)
+        if record["healthy"] and eval_rec is None:
+            _add_anomaly(
+                anomalies,
+                "missing_evaluation",
+                run_id=record["run_id"],
+                run_dir=record["run_dir"],
+                stage="evaluate",
+                reason=f"no successful evaluation found for sample {record['run_id']}",
+            )
+        metrics = eval_rec["metrics"] if eval_rec is not None else {}
+        timings: dict[str, float] = {}
+        for key in (
+            "train_s",
+            "gradient_s",
+            "score_s",
+            "inverse_s",
+            "update_s",
+            "denormalize_s",
+            "decode_s",
+            "sampling_pipeline_s",
+            "e2e_s",
+        ):
+            value = record["timings"].get(key)
+            if value is None and key == "train_s":
+                value = flow_rec.get("train_s")
+            timings[key] = _finite_float_or_none(value)
+        metric_values = {
+            key: _finite_float_or_none(metrics.get(key))
+            for key in (
+                "frechet_distance",
+                "precision",
+                "recall",
+                "coverage",
+                "reconstruction_frechet_distance",
+            )
+        }
+        eval_ok = bool(eval_rec is not None and eval_rec["healthy"])
+        row_finite = bool(
+            eval_ok and all(value is not None for value in metric_values.values())
+        )
+        row = {
+            "split": record["split"],
+            "variance": float(record["sig2_ref"]),
+            "group": record["group"],
+            "inflation": record["inflation"],
+            "sig2_ref": float(record["sig2_ref"]),
+            "sig2_actual": (
+                float(record["sig2_actual"])
+                if record["sig2_actual"] is not None
+                else None
+            ),
+            "flow_id": record["flow_id"],
+            "flow_model_id": flow_rec.get("model_id") or record.get("flow_model_id"),
+            "flow_status": flow_rec.get("status"),
+            "target_distribution": flow_rec.get("target_distribution"),
+            "nll_per_dim": flow_rec.get("best_val_nll_per_dim"),
+            "nll_validated_on": "same target distribution only; never ranked across targets",
+            "sample_run_id": record["run_id"],
+            "sample_run_dir": record["run_dir"],
+            "sample_status": record["status"],
+            "evaluation_run_id": (
+                eval_rec["evaluation_run_id"] if eval_rec is not None else None
+            ),
+            "evaluation_run_dir": (
+                eval_rec["evaluation_run_dir"] if eval_rec is not None else None
+            ),
+            "evaluation_status": (
+                eval_rec["evaluation_status"] if eval_rec is not None else None
+            ),
+            "extractor_id": (
+                metrics.get("extractor_id")
+                or (
+                    eval_rec["manifest"].get("extractor_id")
+                    if eval_rec is not None
+                    else None
+                )
+            ),
+            "extractor_version": (
+                metrics.get("extractor_version")
+                or (
+                    eval_rec["manifest"].get("extractor_version")
+                    if eval_rec is not None
+                    else None
+                )
+            ),
+            "frechet_distance": metric_values["frechet_distance"],
+            "precision": metric_values["precision"],
+            "recall": metric_values["recall"],
+            "coverage": metric_values["coverage"],
+            "reconstruction_frechet_distance": metric_values[
+                "reconstruction_frechet_distance"
+            ],
+            "n_samples": int(record["n_samples"]),
+            "n_reference_samples": (
+                int(metrics["n_reference_samples"])
+                if metrics.get("n_reference_samples") is not None
+                else None
+            ),
+            "base_batch_id": record["base_batch_id"],
+            "base_batch_sha256": record["base_batch_sha256"],
+            "y_batch_id": record["y_batch_id"],
+            "artifact_id": record["artifact_id"],
+            "sample_seed": record["sample_seed"],
+            "timings": timings,
+            "finite": row_finite,
+        }
+        rows.append(row)
+
+    rows.sort(
+        key=lambda row: (
+            str(row["split"]),
+            float(row["variance"]),
+            _GROUP_ORDER.get(row["group"], 99),
+            str(row["group"]),
+            str(row["flow_id"]),
+            str(row["sample_run_id"]),
+            str(row["sample_run_dir"]),
+        )
+    )
+    return rows
+
+
+def _generate_paired_grids(
+    *,
+    rows: list[dict[str, Any]],
+    analysis_dir: Path,
+    split: str,
+    max_images: int,
+    anomalies: list[dict[str, Any]],
+) -> list[str]:
+    positive_variances = sorted(
+        {
+            float(row["variance"])
+            for row in rows
+            if row["group"] in ("B", "C")
+            and float(row["variance"]) > 0.0
+            and row["sample_status"] == "ok"
+        }
+    )
+    relative_paths: list[str] = []
+    # Baseline A grids for the zero-variance configuration (no paired B/C).
+    zero_rows = [
+        row
+        for row in rows
+        if row["split"] == split
+        and row["group"] == "A"
+        and float(row["variance"]) == 0.0
+        and row["sample_status"] == "ok"
+        and row.get("base_batch_id")
+    ]
+    for a_row in sorted(
+        zero_rows,
+        key=lambda row: (
+            str(row["base_batch_id"]),
+            str(row["sample_run_id"]),
+            str(row["sample_run_dir"]),
+        ),
+    ):
+        base_id = str(a_row["base_batch_id"])
+        path = Path(a_row["sample_run_dir"]) / "generated_images.npy"
+        try:
+            images = np.load(path, allow_pickle=False)
+        except Exception as exc:  # noqa: BLE001
+            _add_anomaly(
+                anomalies,
+                "corrupt_generated_images",
+                run_id=a_row["sample_run_id"],
+                run_dir=a_row["sample_run_dir"],
+                stage="summary",
+                reason=f"failed to load {path}: {exc}",
+            )
+            continue
+        filename = f"paired_{split}_sig2_0_base_{sanitize_token(base_id)}.png"
+        relative = str(Path("paired") / filename)
+        try:
+            save_paired_image_grid(
+                {"A": images},
+                analysis_dir / relative,
+                max_images=max_images,
+                context=f"summary baseline grid base_batch_id={base_id}",
+            )
+        except Exception as exc:  # noqa: BLE001
+            _add_anomaly(
+                anomalies,
+                "paired_grid_failure",
+                run_id=a_row["sample_run_id"],
+                run_dir=a_row["sample_run_dir"],
+                stage="summary",
+                reason=str(exc),
+            )
+            continue
+        if relative not in relative_paths:
+            relative_paths.append(relative)
+
+    for variance in positive_variances:
+        b_rows = [
+            row
+            for row in rows
+            if row["split"] == split
+            and row["group"] == "B"
+            and float(row["variance"]) == variance
+            and row["sample_status"] == "ok"
+            and row.get("base_batch_id")
+        ]
+        for b_row in sorted(
+            b_rows,
+            key=lambda row: (
+                str(row["base_batch_id"]),
+                str(row["sample_seed"]),
+                int(row["n_samples"]),
+                str(row["sample_run_id"]),
+                str(row["sample_run_dir"]),
+            ),
+        ):
+            base_id = str(b_row["base_batch_id"])
+            a_matches = [
+                row
+                for row in rows
+                if row["split"] == split
+                and row["group"] == "A"
+                and float(row["variance"]) == 0.0
+                and row["sample_status"] == "ok"
+                and str(row.get("base_batch_id")) == base_id
+            ]
+            c_matches = [
+                row
+                for row in rows
+                if row["split"] == split
+                and row["group"] == "C"
+                and float(row["variance"]) == variance
+                and row["sample_status"] == "ok"
+                and str(row.get("base_batch_id")) == base_id
+            ]
+            if not a_matches or not c_matches:
+                _add_anomaly(
+                    anomalies,
+                    "incomplete_pair",
+                    run_id=b_row["sample_run_id"],
+                    run_dir=b_row["sample_run_dir"],
+                    stage="summary",
+                    reason=(
+                        f"cannot pair A/B/C for variance {format_float(variance)} "
+                        f"and base_batch_id={base_id}: "
+                        f"found A={len(a_matches)}, C={len(c_matches)}"
+                    ),
+                )
+                continue
+            row_sort_key = lambda row: (
+                str(row["sample_run_id"]),
+                str(row["sample_run_dir"]),
+            )
+            a_row = min(a_matches, key=row_sort_key)
+            c_row = min(c_matches, key=row_sort_key)
+            shas = {
+                value
+                for value in (
+                    a_row.get("base_batch_sha256"),
+                    b_row.get("base_batch_sha256"),
+                    c_row.get("base_batch_sha256"),
+                )
+                if value is not None
+            }
+            if len(shas) > 1:
+                _add_anomaly(
+                    anomalies,
+                    "base_batch_mismatch",
+                    run_id=str(base_id),
+                    run_dir=str(b_row["sample_run_dir"]),
+                    stage="summary",
+                    reason=f"base_batch_sha256 differs across A/B/C: {sorted(shas)}",
+                )
+                continue
+            arrays: dict[str, np.ndarray] = {}
+            failed = False
+            for label, source_row in (
+                ("A", a_row),
+                ("B", b_row),
+                ("C", c_row),
+            ):
+                path = Path(source_row["sample_run_dir"]) / "generated_images.npy"
+                try:
+                    arrays[label] = np.load(path, allow_pickle=False)
+                except Exception as exc:  # noqa: BLE001
+                    failed = True
+                    _add_anomaly(
+                        anomalies,
+                        "corrupt_generated_images",
+                        run_id=source_row["sample_run_id"],
+                        run_dir=source_row["sample_run_dir"],
+                        stage="summary",
+                        reason=f"failed to load {path}: {exc}",
+                    )
+                    break
+            if failed:
+                continue
+            filename = (
+                f"paired_{split}_sig2_{format_float(variance)}"
+                f"_base_{sanitize_token(base_id)}.png"
+            )
+            relative = str(Path("paired") / filename)
+            target = analysis_dir / relative
+            try:
+                save_paired_image_grid(
+                    {"A": arrays["A"], "B": arrays["B"], "C": arrays["C"]},
+                    target,
+                    max_images=max_images,
+                    context=(
+                        f"summary paired grid variance={format_float(variance)} "
+                        f"base_batch_id={base_id}"
+                    ),
+                )
+            except Exception as exc:  # noqa: BLE001
+                _add_anomaly(
+                    anomalies,
+                    "paired_grid_failure",
+                    run_id=b_row["sample_run_id"],
+                    run_dir=b_row["sample_run_dir"],
+                    stage="summary",
+                    reason=str(exc),
+                )
+                continue
+            if relative not in relative_paths:
+                relative_paths.append(relative)
+    return sorted(relative_paths)
+
+
+def _build_recommendation(
+    rows: list[dict[str, Any]],
+    anomalies: list[dict[str, Any]],
+) -> dict[str, Any]:
+    baseline_rows = sorted(
+        [
+            row
+            for row in rows
+            if row["group"] == "A"
+            and float(row["variance"]) == 0.0
+            and row.get("frechet_distance") is not None
+            and row.get("finite")
+        ],
+        key=lambda row: (
+            str(row["split"]),
+            str(row["sample_run_id"]),
+            str(row["sample_run_dir"]),
+        ),
+    )
+    baseline = baseline_rows[0] if baseline_rows else None
+    baseline_fid = baseline["frechet_distance"] if baseline is not None else None
+    baseline_recall = baseline["recall"] if baseline is not None else None
+
+    positive_rows = [
+        row
+        for row in rows
+        if row["group"] in ("B", "C")
+        and float(row["variance"]) > 0.0
+        and row.get("frechet_distance") is not None
+        and row.get("finite")
+    ]
+    by_variance: dict[float, list[dict[str, Any]]] = defaultdict(list)
+    for row in positive_rows:
+        by_variance[float(row["variance"])].append(row)
+
+    variance_summary: list[dict[str, Any]] = []
+    negative_results: list[dict[str, Any]] = []
+    for variance in sorted(by_variance):
+        candidates = sorted(
+            by_variance[variance],
+            key=lambda row: (
+                float(row["frechet_distance"]),
+                0 if row["group"] == "B" else 1,
+                str(row["sample_run_id"]),
+            ),
+        )
+        best = candidates[0]
+        improvement = (
+            None
+            if baseline_fid is None
+            else float(baseline_fid - best["frechet_distance"])
+        )
+        relative = (
+            None
+            if baseline_fid is None or float(baseline_fid) <= 0.0
+            else float(improvement / baseline_fid)
+        )
+        variance_entry = {
+            "variance": float(variance),
+            "best_group": best["group"],
+            "best_frechet_distance": float(best["frechet_distance"]),
+            "best_precision": float(best["precision"]),
+            "best_recall": float(best["recall"]),
+            "delta_vs_A": improvement,
+            "relative_delta_vs_A": relative,
+            "best_sample_run_id": best["sample_run_id"],
+            "best_n_samples": int(best["n_samples"]),
+            "groups_evaluated": sorted(row["group"] for row in candidates),
+        }
+        variance_summary.append(variance_entry)
+        for row in candidates:
+            reasons: list[str] = []
+            if baseline_fid is not None:
+                delta = float(baseline_fid - row["frechet_distance"])
+                if delta <= 0.0:
+                    reasons.append("frechet_distance did not improve over A baseline")
+            if (
+                baseline_recall is not None
+                and row.get("recall") is not None
+                and float(row["recall"]) < float(baseline_recall) - 1e-12
+            ):
+                reasons.append("recall below A baseline")
+            if reasons:
+                negative_results.append(
+                    {
+                        "variance": float(variance),
+                        "group": row["group"],
+                        "sample_run_id": row["sample_run_id"],
+                        "frechet_distance": float(row["frechet_distance"]),
+                        "precision": float(row["precision"]),
+                        "recall": float(row["recall"]),
+                        "delta_vs_A": (
+                            None
+                            if baseline_fid is None
+                            else float(baseline_fid - row["frechet_distance"])
+                        ),
+                        "reasons": reasons,
+                    }
+                )
+    negative_results.sort(
+        key=lambda entry: (
+            float(entry["variance"]),
+            _GROUP_ORDER.get(entry["group"], 99),
+            str(entry["sample_run_id"]),
+        )
+    )
+
+    rationale: list[str] = [
+        (
+            "Validation comparisons use the fixed extractor and a shared base batch; "
+            "lower frechet_distance is better while recall/coverage tracks diversity."
+        ),
+        (
+            "NLL is comparable only within the same target distribution and is never "
+            "ranked across variances in this recommendation."
+        ),
+    ]
+    if baseline is None:
+        rationale.append("No usable zero-variance/A baseline was found.")
+    if not variance_summary:
+        rationale.append(
+            "No usable positive-variance B/C evaluation rows were found; no "
+            "positive variance range can be recommended."
+        )
+        return {
+            "recommended_variance": None,
+            "recommended_group": None,
+            "recommended_positive_variances": [],
+            "recommended_variance_range": None,
+            "include_zero_baseline": True,
+            "recommended_sample_size": None,
+            "variance_summary": variance_summary,
+            "negative_results": negative_results,
+            "rationale": rationale,
+            "anomalies_count": len(anomalies),
+        }
+
+    best_entry = min(
+        variance_summary,
+        key=lambda entry: (
+            float(entry["best_frechet_distance"]),
+            float(entry["variance"]),
+        ),
+    )
+    tested_positive = sorted(by_variance)
+    best_index = tested_positive.index(float(best_entry["variance"]))
+    grid = tested_positive[
+        max(0, best_index - 1) : min(len(tested_positive), best_index + 2)
+    ]
+    best_row = next(
+        row
+        for row in positive_rows
+        if row["sample_run_id"] == best_entry["best_sample_run_id"]
+        and row["group"] == best_entry["best_group"]
+    )
+    pilot_n = max(int(best_row["n_samples"]), 1)
+    relative_margin = best_entry["relative_delta_vs_A"]
+    if best_entry["delta_vs_A"] is not None and best_entry["delta_vs_A"] > 0.0:
+        if relative_margin is not None and relative_margin >= 0.05:
+            multiplier = 4
+            size_reason = (
+                "clear validation improvement; 4x pilot n reduces metric noise"
+            )
+        else:
+            multiplier = 8
+            size_reason = "small validation improvement; 8x pilot n improves power"
+    else:
+        multiplier = 4
+        size_reason = (
+            "no positive Frechet improvement over A; keep a modest 4x sample size "
+            "for confirmation while retaining negative results"
+        )
+    recommended_n = int(pilot_n * multiplier)
+    timings = best_row["timings"]
+    per_sample_seconds = 0.0
+    for key in ("sampling_pipeline_s", "e2e_s"):
+        value = _finite_float_or_none(timings.get(key))
+        if value is not None and value >= 0.0:
+            per_sample_seconds = float(value) / float(pilot_n)
+            if per_sample_seconds > 0.0:
+                break
+    estimated_seconds = float(per_sample_seconds * recommended_n)
+    if best_entry["delta_vs_A"] is None:
+        rationale.append(
+            f"Recommended variance {format_float(best_entry['variance'])} with "
+            f"group {best_entry['best_group']} has the lowest validation "
+            f"frechet_distance={best_entry['best_frechet_distance']:.6g}; "
+            "A baseline Frechet was unavailable."
+        )
+    else:
+        rationale.append(
+            f"Recommended variance {format_float(best_entry['variance'])} with "
+            f"group {best_entry['best_group']} achieved validation "
+            f"frechet_distance={best_entry['best_frechet_distance']:.6g} "
+            f"(delta_vs_A={best_entry['delta_vs_A']:.6g}, "
+            f"recall={best_entry['best_recall']:.6g})."
+        )
+    rationale.append(
+        "Formal variance scan grid "
+        f"{[float(value) for value in grid]} brackets the best tested variance; "
+        "retain variance 0 (group A) as the shared baseline and keep all "
+        "negative results."
+    )
+    rationale.append(
+        f"Sample-size recommendation: {recommended_n} samples ({size_reason}); "
+        f"estimated sampling time {estimated_seconds:.6g}s at the measured "
+        f"{per_sample_seconds:.6g}s/sample cost."
+    )
+    if negative_results:
+        rationale.append(
+            f"Retained {len(negative_results)} negative result row(s) in "
+            "negative_results."
+        )
+    if anomalies:
+        rationale.append(
+            f"Retained {len(anomalies)} localized anomaly entry/entries in anomalies."
+        )
+    return {
+        "recommended_variance": float(best_entry["variance"]),
+        "recommended_group": best_entry["best_group"],
+        "recommended_positive_variances": [float(value) for value in grid],
+        "recommended_variance_range": {
+            "min": float(min(grid)),
+            "max": float(max(grid)),
+            "grid": [float(value) for value in grid],
+        },
+        "include_zero_baseline": True,
+        "recommended_sample_size": {
+            "pilot_n_samples": pilot_n,
+            "multiplier": multiplier,
+            "recommended_n_samples": recommended_n,
+            "estimated_seconds_per_sample": per_sample_seconds,
+            "estimated_sampling_seconds": estimated_seconds,
+            "basis": size_reason,
+        },
+        "variance_summary": variance_summary,
+        "negative_results": negative_results,
+        "rationale": rationale,
+        "anomalies_count": len(anomalies),
+    }
+
+
+def _sort_anomalies(anomalies: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    unique: dict[tuple[str, ...], dict[str, Any]] = {}
+    for entry in anomalies:
+        key = (
+            str(entry.get("kind", "")),
+            str(entry.get("stage", "")),
+            str(entry.get("run_id", "")),
+            str(entry.get("run_dir", "")),
+            str(entry.get("reason", "")),
+        )
+        unique.setdefault(key, entry)
+    return [unique[key] for key in sorted(unique)]
+
+
+def collect_pilot_summary(
+    output_root: Path | str,
+    *,
+    dataset: str = "mnist",
+    latent_dim: int = 32,
+    seed: int = 0,
+    split: str = "val",
+) -> dict[str, Any]:
+    """Collect pilot flow/sample/evaluation records without writing anything."""
+    normalized_dataset = normalize_dataset_name(dataset)
+    anomalies: list[dict[str, Any]] = []
+    flows = _scan_flow_records(
+        Path(output_root),
+        dataset=normalized_dataset,
+        latent_dim=int(latent_dim),
+        seed=int(seed),
+        anomalies=anomalies,
+    )
+    sample_records = _scan_sample_records(
+        Path(output_root),
+        dataset=normalized_dataset,
+        latent_dim=int(latent_dim),
+        seed=int(seed),
+        split_filter=split,
+        anomalies=anomalies,
+    )
+    eval_records = _scan_evaluation_records(
+        Path(output_root),
+        dataset=normalized_dataset,
+        latent_dim=int(latent_dim),
+        seed=int(seed),
+        split_filter=split,
+        anomalies=anomalies,
+    )
+
+    base_shas: dict[str, set[str]] = defaultdict(set)
+    base_runs: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for record in sample_records:
+        base_id = record.get("base_batch_id")
+        base_sha = record.get("base_batch_sha256")
+        if base_id and base_sha:
+            base_shas[str(base_id)].add(str(base_sha))
+            base_runs[str(base_id)].append(record)
+    for base_id, shas in sorted(base_shas.items()):
+        if len(shas) > 1:
+            runs = sorted(base_runs[base_id], key=lambda rec: rec["run_dir"])
+            _add_anomaly(
+                anomalies,
+                "base_batch_mismatch",
+                run_id=base_id,
+                run_dir=runs[0]["run_dir"],
+                stage="sample",
+                reason=(
+                    f"groups share base_batch_id={base_id} with differing "
+                    f"base_batch_sha256 values: {sorted(shas)}"
+                ),
+            )
+
+    for flow_id, flow_rec in sorted(flows.items()):
+        if not flow_rec["healthy"]:
+            continue
+        matching = [record for record in sample_records if record["flow_id"] == flow_id]
+        if not matching:
+            _add_anomaly(
+                anomalies,
+                "missing_sample",
+                run_id=flow_id,
+                run_dir=flow_rec["run_dir"],
+                stage="sample",
+                reason="trained flow has no matching sample run",
+            )
+    rows = _build_rows(sample_records, flows, eval_records, anomalies)
+    for row in rows:
+        if row["evaluation_status"] == "ok" and not row["finite"]:
+            _add_anomaly(
+                anomalies,
+                "nonfinite_metrics",
+                run_id=str(row["sample_run_id"]),
+                run_dir=str(row["sample_run_dir"]),
+                stage="evaluate",
+                reason="row metrics are missing or non-finite",
+            )
+    anomalies = _sort_anomalies(anomalies)
+    return {
+        "schema_version": 1,
+        "preset": PRESET_MNIST_PILOT,
+        "dataset": normalized_dataset,
+        "D": int(latent_dim),
+        "seed": int(seed),
+        "split": str(split),
+        "rows": rows,
+        "anomalies": anomalies,
+        "nll_policy": dict(NLL_POLICY),
+    }
+
+
+def summarize_pilot(
+    output_root: Path | str,
+    analysis_root: Path | str = DEFAULT_ANALYSIS_ROOT,
+    *,
+    dataset: str = "mnist",
+    latent_dim: int = 32,
+    seed: int = 0,
+    split: str = "val",
+    report_tag: str | None = None,
+    png_max_images: int = 16,
+) -> dict[str, Any]:
+    """Read-only summary: build tables/grids and write them under analysis_root."""
+    normalized_dataset = normalize_dataset_name(dataset)
+    tag = report_tag or default_report_tag(
+        normalized_dataset, int(latent_dim), int(seed)
+    )
+    report_dir = Path(analysis_root) / tag
+    summary = collect_pilot_summary(
+        output_root,
+        dataset=normalized_dataset,
+        latent_dim=int(latent_dim),
+        seed=int(seed),
+        split=split,
+    )
+    summary["output_root"] = str(Path(output_root))
+    summary["report_tag"] = tag
+    paired_grids = _generate_paired_grids(
+        rows=summary["rows"],
+        analysis_dir=report_dir,
+        split=str(split),
+        max_images=int(png_max_images),
+        anomalies=summary["anomalies"],
+    )
+    summary["anomalies"] = _sort_anomalies(summary["anomalies"])
+    summary["paired_grids"] = paired_grids
+    summary["recommendation"] = _build_recommendation(
+        summary["rows"], summary["anomalies"]
+    )
+    summary["variances"] = sorted({float(row["variance"]) for row in summary["rows"]})
+    report_dir.mkdir(parents=True, exist_ok=True)
+    atomic_write_json(report_dir / "summary.json", summary)
+    csv_rows = []
+    for row in summary["rows"]:
+        timings = row.get("timings") or {}
+        csv_rows.append(
+            {
+                "split": row.get("split"),
+                "variance": row.get("variance"),
+                "group": row.get("group"),
+                "inflation": row.get("inflation"),
+                "sig2_ref": row.get("sig2_ref"),
+                "sig2_actual": row.get("sig2_actual"),
+                "flow_id": row.get("flow_id"),
+                "target_distribution": row.get("target_distribution"),
+                "nll_per_dim": row.get("nll_per_dim"),
+                "sample_run_id": row.get("sample_run_id"),
+                "sample_status": row.get("sample_status"),
+                "evaluation_run_id": row.get("evaluation_run_id"),
+                "evaluation_status": row.get("evaluation_status"),
+                "extractor_id": row.get("extractor_id"),
+                "extractor_version": row.get("extractor_version"),
+                "frechet_distance": row.get("frechet_distance"),
+                "precision": row.get("precision"),
+                "recall": row.get("recall"),
+                "coverage": row.get("coverage"),
+                "reconstruction_frechet_distance": row.get(
+                    "reconstruction_frechet_distance"
+                ),
+                "n_samples": row.get("n_samples"),
+                "n_reference_samples": row.get("n_reference_samples"),
+                "train_s": timings.get("train_s"),
+                "gradient_s": timings.get("gradient_s"),
+                "score_s": timings.get("score_s"),
+                "inverse_s": timings.get("inverse_s"),
+                "update_s": timings.get("update_s"),
+                "denormalize_s": timings.get("denormalize_s"),
+                "decode_s": timings.get("decode_s"),
+                "sampling_pipeline_s": timings.get("sampling_pipeline_s"),
+                "e2e_s": timings.get("e2e_s"),
+                "base_batch_id": row.get("base_batch_id"),
+                "base_batch_sha256": row.get("base_batch_sha256"),
+                "y_batch_id": row.get("y_batch_id"),
+            }
+        )
+    rows_to_csv(
+        report_dir / "metrics_table.csv",
+        csv_rows,
+        columns=list(SUMMARY_CSV_COLUMNS),
+    )
+    return summary
+
+
+# ---------------------------------------------------------------------------
+# Pilot orchestration
+# ---------------------------------------------------------------------------
+
+
+def _append_reuse_flags(args: list[str], *, force: bool) -> list[str]:
+    return [*args, "--force" if force else "--skip-existing"]
+
+
+def run_mnist_pilot(options: dict[str, Any]) -> dict[str, Any]:
+    """Run the MNIST A–C pilot stages and write a read-only summary."""
+    from .cli import main as cli_main
+
+    dataset = normalize_dataset_name(options.get("dataset", "mnist"))
+    if dataset != "mnist":
+        raise ExperimentError(
+            f"preset '{PRESET_MNIST_PILOT}' supports dataset='mnist' only, got {dataset!r}"
+        )
+    latent_dim = int(options.get("latent_dim", 32))
+    seed = int(options.get("seed", 0))
+    variances = parse_variances(options.get("variances"))
+    output_root = Path(options.get("output_root", DEFAULT_OUTPUT_ROOT))
+    logs_root = Path(options.get("logs_root", "logs/jobs"))
+    analysis_root = Path(options.get("analysis_root", DEFAULT_ANALYSIS_ROOT))
+    split = str(options.get("split", "val"))
+    if split not in ("val", "test"):
+        raise ExperimentError(f"unsupported pilot split: {split!r}")
+    job_tag = options.get("job_tag")
+    worker = options.get("worker")
+    device = str(options.get("device", "auto"))
+    force = bool(options.get("force", False))
+    layout = Layout(output_root)
+    n_samples = int(options.get("n_samples", 256))
+    if n_samples < 1:
+        raise ExperimentError(f"n_samples must be positive, got {n_samples}")
+    sample_seed = (
+        seed if options.get("sample_seed") is None else int(options["sample_seed"])
+    )
+    split_seed = int(options.get("split_seed", 1224))
+    val_fraction = float(options.get("val_fraction", 0.1))
+    data_root = str(options.get("data_root"))
+    extractor_id = str(options.get("extractor_id", "mnist_cnn_v1"))
+    extractor_dir_arg = options.get("extractor_dir")
+    codec_dir_arg = options.get("codec_dir")
+    failures: list[dict[str, Any]] = []
+
+    def _common_remote_args() -> list[str]:
+        args = ["--output-root", str(output_root), "--logs-root", str(logs_root)]
+        if job_tag is not None:
+            args.extend(["--job-tag", str(job_tag)])
+        if worker is not None:
+            args.extend(["--worker", str(worker)])
+        args.extend(["--device", device])
+        return args
+
+    def _run_stage(stage: str, args: list[str], label: str) -> int:
+        code = int(cli_main(args) or 0)
+        if code != 0:
+            failures.append(
+                {"stage": stage, "label": label, "cli_args": args, "exit_code": code}
+            )
+        return code
+
+    # 1. Frozen feature extractor.
+    if extractor_dir_arg is not None:
+        extractor_dir = Path(extractor_dir_arg)
+        if not extractor_dir.is_dir():
+            raise ExperimentError(
+                f"extractor directory does not exist: {extractor_dir}"
+            )
+    else:
+        extractor_args = [
+            "prepare-extractor",
+            "--dataset",
+            "mnist",
+            "--name",
+            extractor_id,
+            "--seed",
+            str(seed),
+            "--split-seed",
+            str(split_seed),
+            "--val-fraction",
+            str(val_fraction),
+            "--data-root",
+            data_root,
+            "--epochs",
+            str(int(options.get("extractor_epochs", 10))),
+            "--batch-size",
+            str(int(options.get("extractor_batch_size", 128))),
+            "--learning-rate",
+            str(float(options.get("extractor_learning_rate", 1e-3))),
+            *_common_remote_args(),
+        ]
+        for flag, key in (
+            ("--max-train-samples", "max_train_samples"),
+            ("--max-val-samples", "max_val_samples"),
+            ("--max-test-samples", "max_test_samples"),
+        ):
+            if options.get(key) is not None:
+                extractor_args.extend([flag, str(int(options[key]))])
+        extractor_args = _append_reuse_flags(extractor_args, force=force)
+        if _run_stage("extractor", extractor_args, "extractor") != 0:
+            raise ExperimentError(
+                f"pilot extractor stage failed; see {layout.extractor_dir(extractor_id)}"
+            )
+        extractor_dir = layout.extractor_dir(extractor_id)
+
+    # 2. Frozen codec and latents.
+    if codec_dir_arg is not None:
+        codec_dir = Path(codec_dir_arg)
+        if not codec_dir.is_dir():
+            raise ExperimentError(f"codec directory does not exist: {codec_dir}")
+    else:
+        codec_args = [
+            "train-codec",
+            "--dataset",
+            "mnist",
+            "--latent-dim",
+            str(latent_dim),
+            "--seed",
+            str(seed),
+            "--split-seed",
+            str(split_seed),
+            "--val-fraction",
+            str(val_fraction),
+            "--data-root",
+            data_root,
+            "--hidden-dims",
+            str(options.get("codec_hidden_dims", "256,128")),
+            "--epochs",
+            str(int(options.get("codec_epochs", 10))),
+            "--batch-size",
+            str(int(options.get("codec_batch_size", 128))),
+            "--learning-rate",
+            str(float(options.get("codec_learning_rate", 1e-3))),
+            *_common_remote_args(),
+        ]
+        for flag, key in (
+            ("--max-train-samples", "max_train_samples"),
+            ("--max-val-samples", "max_val_samples"),
+            ("--max-test-samples", "max_test_samples"),
+        ):
+            if options.get(key) is not None:
+                codec_args.extend([flag, str(int(options[key]))])
+        codec_args = _append_reuse_flags(codec_args, force=force)
+        if _run_stage("codec", codec_args, "codec") != 0:
+            raise ExperimentError(
+                f"pilot codec stage failed; see {layout.codec_dir('mnist', latent_dim, seed)}"
+            )
+        codec_dir = layout.codec_dir("mnist", latent_dim, seed)
+
+    # 3. Flows: A once; one IID flow per positive variance; sigma2=0 reuses A.
+    flow_common = [
+        "train-flow",
+        "--dataset",
+        "mnist",
+        "--latent-dim",
+        str(latent_dim),
+        "--seed",
+        str(seed),
+        "--epochs",
+        str(int(options.get("flow_epochs", 10))),
+        "--batch-size",
+        str(int(options.get("flow_batch_size", 128))),
+        "--hidden-dim",
+        str(int(options.get("flow_hidden_dim", 64))),
+        "--n-layers",
+        str(int(options.get("flow_n_layers", 4))),
+        "--lr",
+        str(float(options.get("flow_learning_rate", 1e-3))),
+        "--codec-dir",
+        str(codec_dir),
+        *_common_remote_args(),
+    ]
+    if options.get("flow_max_steps") is not None:
+        flow_common.extend(["--max-steps", str(int(options["flow_max_steps"]))])
+    for flag, key in (
+        ("--max-train-samples", "flow_max_train_samples"),
+        ("--max-val-samples", "flow_max_val_samples"),
+    ):
+        if options.get(key) is not None:
+            flow_common.extend([flag, str(int(options[key]))])
+    if options.get("noise_seed") is not None:
+        flow_common.extend(["--noise-seed", str(int(options["noise_seed"]))])
+    flow_common = _append_reuse_flags(flow_common, force=force)
+
+    flow_a_id = default_flow_id("mnist", latent_dim, seed)
+    flow_status: dict[str, int] = {}
+    flow_status[flow_a_id] = _run_stage(
+        "flow", [*flow_common, "--inflation", "none"], f"A_seed{seed}"
+    )
+    positive_variances = [value for value in variances if value > 0.0]
+    for variance in positive_variances:
+        flow_id = default_flow_id(
+            "mnist", latent_dim, seed, inflation="iid", sig2=variance
+        )
+        flow_status[flow_id] = _run_stage(
+            "flow",
+            [*flow_common, "--inflation", "iid", "--variance", str(variance)],
+            f"B_sig2_{format_float(variance)}",
+        )
+
+    # 4. Sampling: A baseline once, then B/C paired on the shared base vector.
+    sample_common = [
+        "sample",
+        "--dataset",
+        "mnist",
+        "--latent-dim",
+        str(latent_dim),
+        "--seed",
+        str(seed),
+        "--n-samples",
+        str(n_samples),
+        "--sample-seed",
+        str(sample_seed),
+        "--split",
+        split,
+        "--batch-size",
+        str(int(options.get("sample_batch_size", 256))),
+        "--png-max-images",
+        str(int(options.get("png_max_images", 16))),
+        "--codec-dir",
+        str(codec_dir),
+        *_common_remote_args(),
+    ]
+    sample_common = _append_reuse_flags(sample_common, force=force)
+    base_batch_id = make_base_batch_id(latent_dim, n_samples, sample_seed)
+
+    sample_ok: dict[tuple[str, float], bool] = {}
+    A_flow_dir = layout.flow_dir("mnist", latent_dim, seed, flow_a_id)
+    if flow_status.get(flow_a_id, 1) == 0:
+        code = _run_stage(
+            "sample",
+            [
+                *sample_common,
+                "--group",
+                "A",
+                "--flow-dir",
+                str(A_flow_dir),
+            ],
+            "A_sig2_0",
+        )
+        sample_ok[("A", 0.0)] = code == 0
+    else:
+        sample_ok[("A", 0.0)] = False
+
+    for variance in positive_variances:
+        flow_id = default_flow_id(
+            "mnist", latent_dim, seed, inflation="iid", sig2=variance
+        )
+        flow_dir = layout.flow_dir("mnist", latent_dim, seed, flow_id)
+        if flow_status.get(flow_id, 1) != 0:
+            sample_ok[("B", variance)] = False
+            sample_ok[("C", variance)] = False
+            continue
+        for group in ("B", "C"):
+            code = _run_stage(
+                "sample",
+                [
+                    *sample_common,
+                    "--group",
+                    group,
+                    "--inflation",
+                    "iid",
+                    "--variance",
+                    str(variance),
+                    "--flow-dir",
+                    str(flow_dir),
+                ],
+                f"{group}_sig2_{format_float(variance)}",
+            )
+            sample_ok[(group, variance)] = code == 0
+
+    # 5. Evaluation on the validation split through the unified evaluate CLI.
+    def _sample_run_dir(group: str, variance: float) -> Path:
+        flow_id = (
+            flow_a_id
+            if group == "A"
+            else default_flow_id(
+                "mnist", latent_dim, seed, inflation="iid", sig2=variance
+            )
+        )
+        y_batch_id = make_y_batch_id(flow_id, base_batch_id)
+        artifact_id = make_sample_artifact_id(group, split)
+        return layout.sample_dir(
+            "mnist", latent_dim, seed, flow_id, y_batch_id, artifact_id
+        )
+
+    eval_common = [
+        "evaluate",
+        "--pr-k",
+        str(int(options.get("pr_k", 3))),
+        "--chunk-size",
+        str(int(options.get("chunk_size", 1024))),
+        "--batch-size",
+        str(int(options.get("eval_batch_size", 256))),
+        "--data-root",
+        data_root,
+        "--output-root",
+        str(output_root),
+        "--logs-root",
+        str(logs_root),
+        "--device",
+        device,
+    ]
+    if job_tag is not None:
+        eval_common.extend(["--job-tag", str(job_tag)])
+    if worker is not None:
+        eval_common.extend(["--worker", str(worker)])
+    if extractor_dir_arg is not None:
+        eval_common.extend(["--extractor-dir", str(extractor_dir)])
+    else:
+        eval_common.extend(["--extractor-id", extractor_id])
+    eval_common = _append_reuse_flags(eval_common, force=force)
+
+    eval_jobs: list[tuple[str, float]] = [("A", 0.0)]
+    for variance in positive_variances:
+        eval_jobs.extend([("B", variance), ("C", variance)])
+    for group, variance in eval_jobs:
+        if not sample_ok.get((group, variance), False):
+            continue
+        sample_run_dir = _sample_run_dir(group, variance)
+        _run_stage(
+            "evaluate",
+            [*eval_common, "--run-dir", str(sample_run_dir)],
+            f"{group}_sig2_{format_float(variance)}",
+        )
+
+    # 6. Read-only summary and analysis outputs.
+    summary = summarize_pilot(
+        output_root,
+        analysis_root,
+        dataset="mnist",
+        latent_dim=latent_dim,
+        seed=seed,
+        split=split,
+        report_tag=options.get("report_tag"),
+        png_max_images=int(options.get("png_max_images", 16)),
+    )
+    tag = summary["report_tag"]
+    exit_code = 0 if not failures and not summary.get("anomalies") else 1
+    return {
+        "exit_code": exit_code,
+        "summary": summary,
+        "report_dir": str(Path(analysis_root) / tag),
+        "stage_failures": failures,
+    }

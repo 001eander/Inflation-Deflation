@@ -139,6 +139,26 @@ class Layout:
             / artifact_id
         )
 
+    def y_batch_dir(
+        self,
+        dataset: str,
+        D: int,
+        seed: int,
+        flow_id: str,
+        y_batch_id: str,
+    ) -> Path:
+        """Shared inverse result reused by groups that share one flow model."""
+        return (
+            self.root
+            / "samples"
+            / dataset
+            / f"D_{int(D)}"
+            / f"seed_{int(seed)}"
+            / flow_id
+            / y_batch_id
+            / "y_batch"
+        )
+
     def evaluation_dir(self, dataset: str, D: int, seed: int, eval_id: str) -> Path:
         return (
             self.root

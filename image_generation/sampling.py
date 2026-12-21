@@ -15,11 +15,12 @@ The helpers are also the extension seam for later groups B-F:
 
 from __future__ import annotations
 
+import json
 import math
 import os
 import tempfile
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -28,9 +29,16 @@ import numpy as np
 import torch
 
 from .codec import CodecError, LoadedCodec, NormalizationStats
-from .common import atomic_save_npy, format_float
-from .flows import CodecArtifacts, FlowError, LoadedFlow
+from .common import (
+    atomic_save_npy,
+    atomic_write_json,
+    format_float,
+    sha256_bytes,
+    sha256_file,
+)
+from .flows import CodecArtifacts, FlowError, LoadedFlow, flow_score
 from .realnvp import RealNVP
+from .updates import tweedie_update
 
 
 @dataclass
@@ -43,6 +51,21 @@ class SamplingResult:
     restored_latents: np.ndarray
     images: np.ndarray
     timings: dict[str, float]
+    score: np.ndarray | None = None
+
+
+@dataclass
+class TweedieStepResult:
+    """One Tweedie denoising step on normalized latents."""
+
+    raw_y: np.ndarray
+    score: np.ndarray
+    y: np.ndarray
+    timings: dict[str, float]
+
+
+SHARED_Y_ARRAY_FILENAME = "raw_y.npy"
+SHARED_Y_META_FILENAME = "y_batch.json"
 
 
 # ---------------------------------------------------------------------------
@@ -362,6 +385,277 @@ def sample_images(
 
 
 # ---------------------------------------------------------------------------
+# Shared y batches and Tweedie one-step denoising
+# ---------------------------------------------------------------------------
+
+
+def _validate_any_latent_batch(data: Any, *, role: str, context: str) -> np.ndarray:
+    array = _as_numpy_finite(data, name=role, context=context)
+    if array.ndim != 2 or array.shape[0] == 0 or array.shape[1] == 0:
+        raise FlowError(
+            f"expected non-empty 2-D {role} with shape (N, D) in {context}, "
+            f"got shape {tuple(array.shape)}"
+        )
+    values = np.ascontiguousarray(array, dtype=np.float32)
+    if not np.all(np.isfinite(values)):
+        raise FlowError(f"non-finite values in {role} after float32 cast ({context})")
+    return values
+
+
+def latent_batch_sha256(
+    batch: Any, *, role: str = "latents", context: str = "latent batch"
+) -> str:
+    """Stable sha256 of the canonical ``float32`` latent batch bytes."""
+    values = _validate_any_latent_batch(batch, role=role, context=context)
+    return sha256_bytes(values.tobytes())
+
+
+def save_shared_y_batch(
+    directory: Path | str,
+    raw_y: Any,
+    *,
+    metadata: dict[str, Any] | None = None,
+    context: str = "shared y batch",
+) -> dict[str, Any]:
+    """Persist a flow-independent ``raw_y`` batch and traceable metadata."""
+    if metadata is not None and not isinstance(metadata, dict):
+        raise FlowError(f"metadata must be a dict in {context}")
+    values = _validate_any_latent_batch(raw_y, role="raw_y", context=context)
+    target_dir = Path(directory)
+    if target_dir.exists() and not target_dir.is_dir():
+        raise FlowError(f"shared y batch path is not a directory: {target_dir}")
+    target_dir.mkdir(parents=True, exist_ok=True)
+    raw_path = target_dir / SHARED_Y_ARRAY_FILENAME
+    atomic_save_npy(raw_path, values)
+    payload = dict(metadata or {})
+    payload.update(
+        {
+            "format_version": 1,
+            "raw_y_file": SHARED_Y_ARRAY_FILENAME,
+            "raw_y_sha256": sha256_bytes(values.tobytes()),
+            "raw_y_file_sha256": sha256_file(raw_path),
+            "n_samples": int(values.shape[0]),
+            "dim": int(values.shape[1]),
+            "dtype": "float32",
+            "finite": True,
+        }
+    )
+    atomic_write_json(target_dir / SHARED_Y_META_FILENAME, payload)
+    return payload
+
+
+def load_shared_y_batch(
+    directory: Path | str,
+    *,
+    expected_y_batch_id: str | None = None,
+    expected_flow_id: str | None = None,
+    expected_flow_weights_hash: str | None = None,
+    expected_base_batch_id: str | None = None,
+    expected_base_batch_sha256: str | None = None,
+    expected_dim: int | None = None,
+    expected_n_samples: int | None = None,
+    context: str = "shared y batch",
+) -> tuple[np.ndarray, dict[str, Any]]:
+    """Load and validate a shared ``raw_y`` batch written by group B."""
+    source = Path(directory)
+    meta_path = source / SHARED_Y_META_FILENAME
+    raw_path = source / SHARED_Y_ARRAY_FILENAME
+    if not meta_path.is_file():
+        raise FlowError(f"missing shared y batch metadata: {meta_path} ({context})")
+    try:
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    except Exception as exc:
+        raise FlowError(
+            f"failed to read shared y batch metadata {meta_path}: {exc} ({context})"
+        ) from exc
+    if not isinstance(meta, dict):
+        raise FlowError(f"invalid shared y batch metadata in {meta_path} ({context})")
+    if not raw_path.is_file():
+        raise FlowError(f"missing shared y batch array: {raw_path} ({context})")
+    expected_sha = meta.get("raw_y_sha256")
+    if not expected_sha:
+        raise FlowError(
+            f"shared y batch metadata missing raw_y_sha256 in {meta_path} ({context})"
+        )
+    expected_file_sha = meta.get("raw_y_file_sha256")
+    actual_file_sha = sha256_file(raw_path)
+    if expected_file_sha is not None and str(expected_file_sha) != actual_file_sha:
+        raise FlowError(
+            f"shared y sha256 mismatch in {raw_path}: expected "
+            f"{expected_file_sha}, got {actual_file_sha} ({context})"
+        )
+    try:
+        loaded = np.load(raw_path, allow_pickle=False)
+    except Exception as exc:
+        raise FlowError(
+            f"failed to load shared y array {raw_path}: {exc} ({context})"
+        ) from exc
+    array = _as_numpy_finite(loaded, name=f"shared y ({raw_path})", context=context)
+    if array.ndim != 2 or array.shape[0] == 0 or array.shape[1] == 0:
+        raise FlowError(
+            f"expected non-empty 2-D shared y array in {raw_path}, "
+            f"got shape {tuple(array.shape)} ({context})"
+        )
+    values = np.ascontiguousarray(array, dtype=np.float32)
+    if not np.all(np.isfinite(values)):
+        raise FlowError(f"non-finite shared y values in {raw_path} ({context})")
+    actual_sha = sha256_bytes(values.tobytes())
+    if str(expected_sha) != actual_sha:
+        raise FlowError(
+            f"shared y sha256 mismatch in {raw_path}: expected {expected_sha}, "
+            f"got {actual_sha} ({context})"
+        )
+
+    def _check_text(label: str, key: str, expected: str | None) -> None:
+        if expected is None:
+            return
+        recorded = meta.get(key)
+        if recorded is None:
+            raise FlowError(
+                f"shared y batch metadata missing {label} in {meta_path} ({context})"
+            )
+        if str(recorded) != str(expected):
+            raise FlowError(
+                f"shared y {label} mismatch in {meta_path}: expected "
+                f"{expected!r}, got {recorded!r} ({context})"
+            )
+
+    _check_text("y_batch_id", "y_batch_id", expected_y_batch_id)
+    _check_text("flow_id", "flow_id", expected_flow_id)
+    _check_text("flow_weights_hash", "flow_weights_hash", expected_flow_weights_hash)
+    _check_text("base_batch_id", "base_batch_id", expected_base_batch_id)
+    _check_text("base_batch_sha256", "base_batch_sha256", expected_base_batch_sha256)
+    if meta.get("dim") is not None and int(meta["dim"]) != values.shape[1]:
+        raise FlowError(
+            f"shared y dim mismatch in {raw_path}: metadata={meta['dim']}, "
+            f"array={values.shape[1]} ({context})"
+        )
+    if meta.get("n_samples") is not None and int(meta["n_samples"]) != values.shape[0]:
+        raise FlowError(
+            f"shared y n_samples mismatch in {raw_path}: "
+            f"metadata={meta['n_samples']}, array={values.shape[0]} ({context})"
+        )
+    if expected_dim is not None:
+        recorded_dim = meta.get("dim")
+        if recorded_dim is None or int(recorded_dim) != int(expected_dim):
+            raise FlowError(
+                f"shared y dim mismatch in {meta_path}: expected {int(expected_dim)}, "
+                f"got {recorded_dim!r} ({context})"
+            )
+    if expected_n_samples is not None:
+        recorded_count = meta.get("n_samples")
+        if recorded_count is None or int(recorded_count) != int(expected_n_samples):
+            raise FlowError(
+                f"shared y n_samples mismatch in {meta_path}: expected "
+                f"{int(expected_n_samples)}, got {recorded_count!r} ({context})"
+            )
+    return values, meta
+
+
+def tweedie_step(
+    flow: RealNVP | LoadedFlow,
+    raw_y: Any,
+    sigma2: float,
+    *,
+    batch_size: int = 256,
+    context: str = "tweedie step",
+) -> TweedieStepResult:
+    """One Tweedie update ``y = raw_y + sigma^2 * grad_y log q_theta(raw_y)``.
+
+    The score is the full log-density input gradient including the RealNVP
+    log-determinant term.  Non-finite scores or updates raise :class:`FlowError`.
+    """
+    model = _resolve_flow_model(flow)
+    batch_size = _positive_int(batch_size, "batch_size")
+    if isinstance(sigma2, bool):
+        raise FlowError(f"sigma2 must be finite and non-negative ({context})")
+    sigma_value = float(sigma2)
+    if not np.isfinite(sigma_value) or sigma_value < 0.0:
+        raise FlowError(
+            f"sigma2 must be finite and non-negative, got {sigma2!r} ({context})"
+        )
+    array = _validate_batch(raw_y, model.dim, role="raw_y", context=context)
+    raw = np.ascontiguousarray(array, dtype=np.float32)
+    if not np.all(np.isfinite(raw)):
+        raise FlowError(f"non-finite values in raw_y ({context})")
+    score_started = time.perf_counter()
+    score = flow_score(model, raw, batch_size=batch_size, context=f"{context} score")
+    score_s = float(time.perf_counter() - score_started)
+    score_array = np.asarray(score)
+    if score_array.shape != raw.shape:
+        raise FlowError(
+            f"score shape mismatch in {context}: expected {tuple(raw.shape)}, "
+            f"got {tuple(score_array.shape)}"
+        )
+    if not np.all(np.isfinite(score_array)):
+        raise FlowError(f"non-finite score output in {context}")
+    score_array = np.ascontiguousarray(score_array, dtype=np.float32)
+    if not np.all(np.isfinite(score_array)):
+        raise FlowError(f"non-finite score output after float32 cast in {context}")
+    update_started = time.perf_counter()
+    updated = np.asarray(tweedie_update(raw.copy(), score_array, sigma_value))
+    update_s = float(time.perf_counter() - update_started)
+    if updated.shape != raw.shape:
+        raise FlowError(
+            f"Tweedie update shape mismatch in {context}: expected "
+            f"{tuple(raw.shape)}, got {tuple(updated.shape)}"
+        )
+    if not np.all(np.isfinite(updated)):
+        raise FlowError(f"non-finite Tweedie update in {context}")
+    updated_array = np.ascontiguousarray(updated, dtype=np.float32)
+    if not np.all(np.isfinite(updated_array)):
+        raise FlowError(f"non-finite Tweedie update after float32 cast in {context}")
+    return TweedieStepResult(
+        raw_y=np.array(raw, copy=True),
+        score=score_array,
+        y=updated_array,
+        timings={"score_s": score_s, "update_s": update_s},
+    )
+
+
+def sample_tweedie(
+    flow: RealNVP | LoadedFlow,
+    codec: LoadedCodec | CodecArtifacts,
+    normalization: NormalizationStats,
+    raw_y: Any,
+    sigma2: float,
+    *,
+    batch_size: int = 256,
+    context: str = "sample tweedie",
+) -> SamplingResult:
+    """Apply one Tweedie step to cached ``raw_y`` then restore scale and decode."""
+    step = tweedie_step(
+        flow,
+        raw_y,
+        sigma2,
+        batch_size=batch_size,
+        context=f"{context} tweedie",
+    )
+    result = sample_images(
+        flow,
+        codec,
+        normalization,
+        raw_y=step.raw_y,
+        transform_y=lambda raw: step.y,
+        batch_size=batch_size,
+        context=context,
+    )
+    timings = dict(result.timings)
+    timings["score_s"] = float(step.timings["score_s"])
+    timings["gradient_s"] = float(step.timings["score_s"])
+    timings["update_s"] = float(step.timings["update_s"])
+    return SamplingResult(
+        epsilon=result.epsilon,
+        raw_y=result.raw_y,
+        y=result.y,
+        restored_latents=result.restored_latents,
+        images=result.images,
+        timings=timings,
+        score=step.score,
+    )
+
+
+# ---------------------------------------------------------------------------
 # Array and image artifact helpers
 # ---------------------------------------------------------------------------
 
@@ -587,20 +881,136 @@ def save_image_grid(
     return target
 
 
+def save_paired_image_grid(
+    images_by_group: Mapping[str, Any],
+    path: Path | str,
+    *,
+    max_images: int = 16,
+    pixel_scale: int = 2,
+    gap: int = 2,
+    context: str = "paired image grid",
+) -> Path:
+    """Save rows of aligned sample grids, one row per group (e.g. A/B/C)."""
+    from PIL import Image
+
+    if not isinstance(images_by_group, Mapping) or not images_by_group:
+        raise FlowError(f"images_by_group must be a non-empty mapping in {context}")
+    if isinstance(max_images, bool) or int(max_images) < 1:
+        raise FlowError(f"max_images must be positive in {context}")
+    if isinstance(pixel_scale, bool) or int(pixel_scale) < 1:
+        raise FlowError(f"pixel_scale must be >= 1 in {context}")
+    if isinstance(gap, bool) or int(gap) < 0:
+        raise FlowError(f"gap must be a non-negative integer in {context}")
+    max_images = int(max_images)
+    pixel_scale = int(pixel_scale)
+    gap = int(gap)
+    groups = sorted(str(key) for key in images_by_group)
+    if len(groups) != len(images_by_group):
+        raise FlowError(f"group names must be unique strings in {context}")
+    key_by_group = {str(key): key for key in images_by_group}
+    arrays: dict[str, np.ndarray] = {}
+    reference_shape: tuple[int, ...] | None = None
+    for group in groups:
+        array = _as_numpy_finite(
+            images_by_group[key_by_group[group]],
+            name=f"images[{group}]",
+            context=context,
+        )
+        if array.ndim != 4:
+            raise FlowError(
+                f"expected (N, C, H, W) images for group {group!r} in {context}, "
+                f"got shape {tuple(array.shape)}"
+            )
+        if array.shape[0] == 0:
+            raise FlowError(f"empty images for group {group!r} in {context}")
+        channels = int(array.shape[1])
+        if channels not in (1, 3):
+            raise FlowError(
+                f"unsupported channel count {channels} for group {group!r} in "
+                f"{context} (expected 1 or 3)"
+            )
+        if int(array.shape[2]) < 1 or int(array.shape[3]) < 1:
+            raise FlowError(f"invalid spatial shape for group {group!r} in {context}")
+        if reference_shape is None:
+            reference_shape = tuple(int(dim) for dim in array.shape)
+        elif tuple(int(dim) for dim in array.shape) != reference_shape:
+            raise FlowError(
+                f"paired image shape mismatch in {context}: group {group!r} has "
+                f"{tuple(array.shape)}, expected {reference_shape}"
+            )
+        arrays[group] = array
+    assert reference_shape is not None
+    n_samples, channels, height, width = reference_shape
+    n_show = min(max_images, n_samples)
+    scaled_height = height * pixel_scale
+    scaled_width = width * pixel_scale
+    canvas_height = len(groups) * scaled_height + (len(groups) - 1) * gap
+    canvas_width = n_show * scaled_width + (n_show - 1) * gap
+    if channels == 1:
+        canvas = np.full((canvas_height, canvas_width), 255, dtype=np.uint8)
+    else:
+        canvas = np.full((canvas_height, canvas_width, 3), 255, dtype=np.uint8)
+    for row_index, group in enumerate(groups):
+        values = np.clip(
+            np.rint(arrays[group][:n_show].astype(np.float64) * 255.0),
+            0.0,
+            255.0,
+        ).astype(np.uint8)
+        top = row_index * (scaled_height + gap)
+        for column_index in range(n_show):
+            left = column_index * (scaled_width + gap)
+            if channels == 1:
+                tile = values[column_index, 0]
+            else:
+                tile = values[column_index].transpose(1, 2, 0)
+            scaled = np.repeat(
+                np.repeat(tile, pixel_scale, axis=0), pixel_scale, axis=1
+            )
+            canvas[
+                top : top + scaled_height,
+                left : left + scaled_width,
+            ] = scaled
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(
+        prefix=f".{target.name}.", suffix=".png", dir=str(target.parent)
+    )
+    os.close(fd)
+    try:
+        Image.fromarray(canvas).save(tmp_name, format="PNG")
+        os.replace(tmp_name, target)
+    except BaseException:
+        try:
+            os.unlink(tmp_name)
+        except FileNotFoundError:
+            pass
+        raise
+    return target
+
+
 __all__ = [
+    "SHARED_Y_ARRAY_FILENAME",
+    "SHARED_Y_META_FILENAME",
     "SamplingResult",
+    "TweedieStepResult",
     "decode_normalized_latents",
     "generate_base_epsilon",
     "image_batch_statistics",
     "inverse_to_raw_y",
+    "latent_batch_sha256",
     "load_base_batch",
     "load_latent_batch",
+    "load_shared_y_batch",
     "make_base_batch_id",
     "make_sample_artifact_id",
     "make_y_batch_id",
     "reconstruct_real_samples",
     "sample_images",
+    "sample_tweedie",
     "save_base_batch",
     "save_image_grid",
     "save_latent_batch",
+    "save_paired_image_grid",
+    "save_shared_y_batch",
+    "tweedie_step",
 ]
