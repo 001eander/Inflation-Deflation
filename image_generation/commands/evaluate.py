@@ -19,7 +19,13 @@ from image_generation.artifacts import (
 )
 from image_generation.codec import CodecError, load_codec
 from image_generation.commands.sample import _resolve_sampling_request
-from image_generation.common import atomic_save_npy, resolve_device, sha256_bytes
+from image_generation.common import (
+    atomic_save_npy,
+    atomic_save_npz,
+    format_float,
+    resolve_device,
+    sha256_bytes,
+)
 from image_generation.data import load_dataset
 from image_generation.features import (
     CIFAR10_INCEPTION_EXTRACTOR_ID,
@@ -38,9 +44,18 @@ from image_generation.metrics import (
     distribution_metrics,
     validate_metric_values,
 )
+from image_generation.neighbors import (
+    NeighborError,
+    analyze_memory,
+    load_memory_image_splits,
+    render_memory_distance_plot,
+    render_memory_examples_png,
+    verify_codec_banks,
+)
 from image_generation.sampling import (
     make_base_batch_id,
     make_sample_artifact_id,
+    make_sample_run_id,
     make_y_batch_id,
 )
 
@@ -153,6 +168,8 @@ def _resolve_coordinates(args: argparse.Namespace, layout: Layout) -> dict[str, 
         n_samples = int(n_samples_raw)
         split = str(config.get("split", manifest.get("split", "val")))
         sample_run_id = str(manifest.get("run_id", sample_run_dir.name))
+        raw_alpha = config.get("alpha", manifest.get("alpha"))
+        alpha = None if raw_alpha is None else float(raw_alpha)
     else:
         dataset = normalize_dataset_name(args.dataset)
         latent_dim = int(args.latent_dim)
@@ -160,6 +177,24 @@ def _resolve_coordinates(args: argparse.Namespace, layout: Layout) -> dict[str, 
         group, inflation, sig2_ref, _ = _resolve_sampling_request(
             args.group, args.inflation, args.sig2
         )
+        request_alpha = getattr(args, "alpha", None)
+        alpha: float | None = None
+        if group == "F":
+            alpha = 1.0 if request_alpha is None else float(request_alpha)
+            if not np.isfinite(alpha) or alpha < 0.0:
+                raise FlowError(
+                    f"--alpha must be finite and non-negative, got {alpha!r}"
+                )
+        elif group == "pca_B":
+            if request_alpha is not None and not np.isclose(
+                float(request_alpha), 1.0, rtol=0.0, atol=0.0
+            ):
+                raise FlowError(
+                    "alpha does not apply to group pca_B; group pca_B records alpha=1.0"
+                )
+            alpha = 1.0
+        elif request_alpha is not None:
+            raise FlowError(f"--alpha does not apply to group {group!r} in evaluate")
         sample_seed = seed if args.sample_seed is None else int(args.sample_seed)
         n_samples = int(args.n_samples)
         if n_samples < 1:
@@ -176,13 +211,30 @@ def _resolve_coordinates(args: argparse.Namespace, layout: Layout) -> dict[str, 
         )
         base_batch_id = make_base_batch_id(latent_dim, n_samples, sample_seed)
         y_batch_id = make_y_batch_id(flow_id, base_batch_id)
-        artifact_id = make_sample_artifact_id(group, split)
+        if group == "F":
+            artifact_id = make_sample_artifact_id("F", split, alpha=alpha)
+            sample_run_id = make_sample_run_id(
+                "F",
+                dataset,
+                latent_dim,
+                seed,
+                sample_seed,
+                n_samples,
+                split,
+                alpha=alpha,
+            )
+        elif group == "pca_B":
+            artifact_id = make_sample_artifact_id("pca_B", split)
+            sample_run_id = make_sample_run_id(
+                "pca_B", dataset, latent_dim, seed, sample_seed, n_samples, split
+            )
+        else:
+            artifact_id = make_sample_artifact_id(group, split)
+            sample_run_id = make_sample_run_id(
+                group, dataset, latent_dim, seed, sample_seed, n_samples, split
+            )
         sample_run_dir = layout.sample_dir(
             dataset, latent_dim, seed, flow_id, y_batch_id, artifact_id
-        )
-        sample_run_id = (
-            f"sample_{group}_{dataset}_D{latent_dim}_seed{seed}_"
-            f"sample_seed{sample_seed}_n{n_samples}_{split}"
         )
     return {
         "dataset": dataset,
@@ -191,6 +243,7 @@ def _resolve_coordinates(args: argparse.Namespace, layout: Layout) -> dict[str, 
         "group": group,
         "inflation": inflation,
         "sig2_ref": float(sig2_ref),
+        "alpha": alpha,
         "flow_id": flow_id,
         "sample_seed": sample_seed,
         "n_samples": n_samples,
@@ -331,6 +384,7 @@ def _handle_evaluate(args: argparse.Namespace) -> int:
     split = coords["split"]
     sample_run_dir: Path = coords["sample_run_dir"]
     sample_run_id: str = coords["sample_run_id"]
+    sample_alpha = coords.get("alpha")
 
     eval_id = (
         _validate_token(args.eval_id, "eval_id")
@@ -368,6 +422,25 @@ def _handle_evaluate(args: argparse.Namespace) -> int:
     batch_size = int(args.batch_size)
     if batch_size < 1:
         raise FlowError(f"--batch-size must be a positive integer, got {batch_size}")
+    memory_check_enabled = bool(getattr(args, "memory_check", True))
+    memory_quantile = float(getattr(args, "memory_quantile", 0.05))
+    if (
+        not np.isfinite(memory_quantile)
+        or memory_quantile < 0.0
+        or memory_quantile > 1.0
+    ):
+        raise FlowError(
+            f"--memory-quantile must be in [0, 1], got {args.memory_quantile!r}"
+        )
+    memory_train_samples = getattr(args, "memory_train_samples", None)
+    if memory_train_samples is not None and int(memory_train_samples) < 1:
+        raise FlowError("--memory-train-samples must be positive or omitted")
+    memory_max_cases = int(getattr(args, "memory_max_cases", 10))
+    if memory_max_cases < 0:
+        raise FlowError("--memory-max-cases must be non-negative")
+    png_max_images = int(getattr(args, "png_max_images", 16))
+    if png_max_images < 1:
+        raise FlowError("--png-max-images must be positive")
 
     config: dict[str, Any] = {
         "stage": "evaluate",
@@ -377,6 +450,7 @@ def _handle_evaluate(args: argparse.Namespace) -> int:
         "group": group,
         "inflation": inflation,
         "sig2_ref": float(sig2_ref),
+        "alpha": sample_alpha,
         "stream_group": group,
         "flow_id": flow_id,
         "sample_run_id": sample_run_id,
@@ -400,6 +474,13 @@ def _handle_evaluate(args: argparse.Namespace) -> int:
         "batch_size": batch_size,
         "data_root": args.data_root,
         "device": str(args.device),
+        "memory_check": memory_check_enabled,
+        "memory_quantile": memory_quantile,
+        "memory_train_samples": (
+            None if memory_train_samples is None else int(memory_train_samples)
+        ),
+        "memory_max_cases": memory_max_cases,
+        "png_max_images": png_max_images,
         "metric_fields": [
             "frechet_distance",
             "fid",
@@ -447,7 +528,8 @@ def _handle_evaluate(args: argparse.Namespace) -> int:
                     f"sample run {sample_run_id} at {sample_run_dir} has invalid "
                     f"artifacts: {_format_problems(report['problems'])}"
                 )
-            if manifest.get("status") != "ok":
+            sample_status = str(manifest.get("status"))
+            if sample_status not in ("ok", "not_evaluable"):
                 raise FlowError(
                     f"sample run {sample_run_id} at {sample_run_dir} has status="
                     f"{manifest.get('status')!r}: {manifest.get('reason', '')}"
@@ -701,6 +783,196 @@ def _handle_evaluate(args: argparse.Namespace) -> int:
                 ) from exc
             metrics_seconds = float(time.perf_counter() - metrics_started)
 
+            memory_doc: dict[str, Any] | None = None
+            memory_library_doc: dict[str, Any] | None = None
+            memory_timing_s = 0.0
+            memory_files: dict[str, str] = {}
+            if memory_check_enabled:
+                memory_started = time.perf_counter()
+                try:
+                    memory_splits = load_memory_image_splits(
+                        codec_dir,
+                        dataset,
+                        split,
+                        data_root_override=args.data_root,
+                        max_train_samples=(
+                            None
+                            if memory_train_samples is None
+                            else int(memory_train_samples)
+                        ),
+                        seed=seed,
+                        context=f"evaluate {run_id} sample_run={sample_run_id}",
+                    )
+                except NeighborError as exc:
+                    raise FlowError(
+                        f"memory split loading failed for sample run {sample_run_id} "
+                        f"at {sample_run_dir}: {exc}"
+                    ) from exc
+                if not np.array_equal(memory_splits["heldout_ids"], reference_ids):
+                    raise FlowError(
+                        f"memory held-out IDs do not match reference split IDs in "
+                        f"evaluate {run_id} sample_run={sample_run_id} at "
+                        f"{sample_run_dir}"
+                    )
+                try:
+                    train_features = extractor.extract(
+                        memory_splits["train_images"],
+                        batch_size=batch_size,
+                        context=f"evaluate {run_id} memory train features",
+                    )
+                except ExtractorError as exc:
+                    raise FlowError(
+                        f"memory train feature extraction failed for sample run "
+                        f"{sample_run_id} at {sample_run_dir}: {exc}"
+                    ) from exc
+                group_label = (
+                    f"F_alpha_{format_float(sample_alpha)}"
+                    if group == "F" and sample_alpha is not None
+                    else group
+                )
+                extractor_info = {
+                    "extractor_id": extractor.extractor_id,
+                    "version": extractor.version,
+                    "feature_dim": int(extractor.feature_dim),
+                    "weights_hash": extractor.weights_hash,
+                    "weights_sha256": extractor.weights_sha256,
+                    "preprocessing": extractor.preprocessing,
+                }
+                try:
+                    memory_analysis = analyze_memory(
+                        {group_label: generated_features},
+                        reference_features,
+                        train_features,
+                        train_ids=memory_splits["train_ids"],
+                        heldout_ids=reference_ids,
+                        generated_sample_ids={group_label: sample_ids},
+                        memory_quantile=memory_quantile,
+                        max_cases=memory_max_cases,
+                        extractor_info=extractor_info,
+                        context=(f"evaluate {run_id} sample_run={sample_run_id}"),
+                    )
+                except NeighborError as exc:
+                    raise FlowError(
+                        f"memory analysis failed for sample run {sample_run_id} at "
+                        f"{sample_run_dir}: {exc}"
+                    ) from exc
+                geometry_dir_mem: Path | None = None
+                geometry_dir_raw = sample_config.get(
+                    "geometry_dir", manifest.get("geometry_dir")
+                )
+                if geometry_dir_raw is not None and str(geometry_dir_raw) not in {
+                    "",
+                    "None",
+                }:
+                    geometry_dir_mem = Path(str(geometry_dir_raw))
+                geometry_id_mem = sample_config.get(
+                    "geometry_id", manifest.get("geometry_id")
+                )
+                if geometry_dir_mem is None and geometry_id_mem is not None:
+                    candidate = layout.geometry_dir(
+                        dataset, latent_dim, seed, str(geometry_id_mem)
+                    )
+                    if candidate.is_dir():
+                        geometry_dir_mem = candidate
+                try:
+                    memory_library_doc = verify_codec_banks(
+                        feature_train_ids=memory_splits["train_ids"],
+                        codec_dir=codec_dir,
+                        geometry_dir=geometry_dir_mem,
+                        context=(f"evaluate {run_id} sample_run={sample_run_id}"),
+                    )
+                except NeighborError as exc:
+                    raise FlowError(
+                        f"library verification failed for sample run {sample_run_id} "
+                        f"at {sample_run_dir}: {exc}"
+                    ) from exc
+                group_result = memory_analysis.groups[group_label]
+                memory_arrays_path = run_dir / "memory_distances.npz"
+                atomic_save_npz(
+                    memory_arrays_path,
+                    heldout_distances=memory_analysis.heldout.distances.astype(
+                        np.float32
+                    ),
+                    heldout_neighbor_ids=memory_analysis.heldout.neighbor_ids.astype(
+                        np.int64
+                    ),
+                    generated_distances=group_result.distances.astype(np.float32),
+                    generated_neighbor_ids=group_result.neighbor_ids.astype(np.int64),
+                    generated_sample_ids=memory_analysis.group_sample_ids[
+                        group_label
+                    ].astype(np.int64),
+                )
+                ctx.record("memory_distances", memory_arrays_path)
+                distance_plot_path = render_memory_distance_plot(
+                    memory_analysis, run_dir / "memory_distances.png"
+                )
+                ctx.record("memory_distance_plot", distance_plot_path)
+                examples_plot_path = render_memory_examples_png(
+                    memory_analysis,
+                    generated_images_by_group={group_label: generated_images},
+                    heldout_images=memory_splits["heldout_images"],
+                    train_images=memory_splits["train_images"],
+                    path=run_dir / "memory_examples.png",
+                    group=group_label,
+                    max_examples=min(8, png_max_images),
+                    context=f"evaluate {run_id} memory examples",
+                )
+                ctx.record("memory_examples_plot", examples_plot_path)
+                memory_doc = dict(memory_analysis.report)
+                memory_doc.update(
+                    {
+                        "split": split,
+                        "heldout_split": split,
+                        "sample_group": group_label,
+                        "geometry_id": geometry_id_mem,
+                        "geometry_dir": (
+                            None if geometry_dir_mem is None else str(geometry_dir_mem)
+                        ),
+                        "memory_train_samples": (
+                            None
+                            if memory_train_samples is None
+                            else int(memory_train_samples)
+                        ),
+                        "memory_split_info": {
+                            key: memory_splits[key]
+                            for key in (
+                                "split_id",
+                                "split_seed",
+                                "val_fraction",
+                                "max_samples",
+                                "max_train_samples",
+                                "train_subset_seed",
+                                "n_train_loaded",
+                                "n_train_selected",
+                                "n_heldout",
+                                "data_root",
+                            )
+                        },
+                        "files": {
+                            "json": "memory.json",
+                            "distances_npz": "memory_distances.npz",
+                            "distance_plot": "memory_distances.png",
+                            "examples_plot": "memory_examples.png",
+                        },
+                    }
+                )
+                validate_metric_values(memory_doc, context=f"evaluate {run_id} memory")
+                memory_json_path = ctx.write_json_artifact(
+                    "memory_json", "memory.json", memory_doc
+                )
+                ctx.write_json_artifact(
+                    "library_verification",
+                    "library_verification.json",
+                    memory_library_doc,
+                )
+                memory_files = {
+                    "json": str(memory_json_path),
+                    "distances_npz": str(memory_arrays_path),
+                    "distance_plot": str(distance_plot_path),
+                    "examples_plot": str(examples_plot_path),
+                }
+                memory_timing_s = float(time.perf_counter() - memory_started)
+
             for role, filename, array in (
                 ("generated_features", "generated_features.npy", generated_features),
                 ("reference_features", "reference_features.npy", reference_features),
@@ -723,6 +995,7 @@ def _handle_evaluate(args: argparse.Namespace) -> int:
             timings = {
                 "feature_extraction_s": feature_seconds,
                 "metrics_s": metrics_seconds,
+                "memory_s": memory_timing_s,
                 "e2e_s": e2e_seconds,
             }
             for name, seconds in timings.items():
@@ -747,6 +1020,35 @@ def _handle_evaluate(args: argparse.Namespace) -> int:
                 "inflation": inflation,
                 "sig2_ref": float(sig2_ref),
                 "sig2_actual": float(sig2_actual or 0.0),
+                "alpha": sample_alpha,
+                "sample_status": sample_status,
+                "sample_not_evaluable": bool(sample_status != "ok"),
+                "geometry_id": sample_config.get(
+                    "geometry_id", manifest.get("geometry_id")
+                ),
+                "geometry_dir": sample_config.get(
+                    "geometry_dir", manifest.get("geometry_dir")
+                ),
+                "neighborhood_id": sample_config.get(
+                    "neighborhood_id", manifest.get("neighborhood_id")
+                ),
+                "geometry_comparison_evaluable": sample_config.get(
+                    "geometry_comparison_evaluable",
+                    manifest.get("geometry_comparison_evaluable"),
+                ),
+                "fallback": manifest.get("fallback", sample_config.get("fallback")),
+                "fallback_count": manifest.get(
+                    "fallback_count", sample_config.get("fallback_count")
+                ),
+                "fallback_fraction": manifest.get(
+                    "fallback_fraction", sample_config.get("fallback_fraction")
+                ),
+                "fallback_counts": manifest.get(
+                    "fallback_counts", sample_config.get("fallback_counts")
+                ),
+                "fallback_fractions": manifest.get(
+                    "fallback_fractions", sample_config.get("fallback_fractions")
+                ),
                 "split": split,
                 "sample_run_id": sample_run_id,
                 "sample_run_dir": str(sample_run_dir),
@@ -825,6 +1127,9 @@ def _handle_evaluate(args: argparse.Namespace) -> int:
                 "finite": True,
                 "sample_timings": sample_timings,
                 "timings": timings,
+                "memory": memory_doc,
+                "library_verification": memory_library_doc,
+                "memory_files": memory_files,
                 "config_hash": ctx.config_hash,
             }
             validate_metric_values(
@@ -839,6 +1144,29 @@ def _handle_evaluate(args: argparse.Namespace) -> int:
                 inflation=inflation,
                 sig2_ref=float(sig2_ref),
                 sig2_actual=float(sig2_actual or 0.0),
+                alpha=sample_alpha,
+                sample_status=sample_status,
+                sample_not_evaluable=bool(sample_status != "ok"),
+                geometry_id=sample_config.get(
+                    "geometry_id", manifest.get("geometry_id")
+                ),
+                neighborhood_id=sample_config.get(
+                    "neighborhood_id", manifest.get("neighborhood_id")
+                ),
+                fallback_count=manifest.get("fallback_count"),
+                fallback_fraction=manifest.get("fallback_fraction"),
+                memory_flagged_count=(
+                    None
+                    if memory_doc is None
+                    else sum(
+                        int(group_doc["memory"]["flagged_count"])
+                        for group_doc in memory_doc["groups"].values()
+                    )
+                ),
+                memory_quantile=memory_quantile if memory_check_enabled else None,
+                library_verification_ok=(
+                    None if memory_library_doc is None else memory_library_doc["ok"]
+                ),
                 split=split,
                 codec_id=loaded_codec.model_id,
                 flow_id=flow_id,
@@ -901,6 +1229,16 @@ def register(subparsers: argparse._SubParsersAction) -> None:
     parser.add_argument("--sample-seed", type=int, default=None)
     parser.add_argument("--split", choices=("val", "test"), default="val")
     parser.add_argument("--flow-id", default=None)
+    parser.add_argument("--alpha", type=float, default=None)
+    parser.add_argument(
+        "--memory-check",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Compute train nearest-neighbor memory diagnostics (default: on)",
+    )
+    parser.add_argument("--memory-quantile", type=float, default=0.05)
+    parser.add_argument("--memory-train-samples", type=int, default=None)
+    parser.add_argument("--memory-max-cases", type=int, default=10)
     parser.add_argument("--eval-id", default=None)
     parser.add_argument("--extractor-id", default=None)
     parser.add_argument("--extractor-dir", default=None)
@@ -908,6 +1246,7 @@ def register(subparsers: argparse._SubParsersAction) -> None:
     parser.add_argument("--pr-k", dest="k", type=int, default=3)
     parser.add_argument("--chunk-size", type=int, default=1024)
     parser.add_argument("--batch-size", type=int, default=256)
+    parser.add_argument("--png-max-images", type=int, default=16)
     parser.add_argument("--output-root", default=str(DEFAULT_OUTPUT_ROOT))
     parser.add_argument("--logs-root", default=str(DEFAULT_LOGS_ROOT))
     parser.add_argument("--job-tag", default=None)
