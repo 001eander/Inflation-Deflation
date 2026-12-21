@@ -7,7 +7,6 @@ from pathlib import Path
 
 from image_generation.artifacts import (
     DEFAULT_ANALYSIS_ROOT,
-    DEFAULT_LOGS_ROOT,
     DEFAULT_OUTPUT_ROOT,
 )
 from image_generation.report import (
@@ -63,9 +62,6 @@ def register(subparsers: argparse._SubParsersAction) -> None:
         default=",".join(ALL_DATASETS),
         help="comma-separated selection: mnist,cifar10,synthetic (or all)",
     )
-    parser.add_argument("--logs-root", default=str(DEFAULT_LOGS_ROOT))
-    parser.add_argument("--job-tag", default=None)
-    parser.add_argument("--device", default="auto")
     parser.add_argument("--png-max-images", type=int, default=16)
     parser.add_argument(
         "--force",

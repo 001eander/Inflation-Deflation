@@ -34,6 +34,7 @@ from .artifacts import (
 from .common import (
     atomic_write_json,
     format_float,
+    format_problems,
     sanitize_token,
 )
 from .data import DEFAULT_DATA_ROOT
@@ -140,20 +141,6 @@ def parse_variances(spec: Any) -> list[float]:
 
 def default_report_tag(dataset: str, latent_dim: int, seed: int) -> str:
     return f"pilot_{normalize_dataset_name(dataset)}_D{int(latent_dim)}_seed{int(seed)}"
-
-
-def _format_problems(problems: list[dict[str, Any]]) -> str:
-    rendered = []
-    for problem in problems:
-        kind = problem.get("kind", "problem")
-        detail = (
-            problem.get("path")
-            or problem.get("file")
-            or problem.get("artifact_id")
-            or ""
-        )
-        rendered.append(f"{kind}:{detail}" if detail else str(kind))
-    return "; ".join(rendered) if rendered else "unknown"  # pragma: no cover
 
 
 def _finite_float_or_none(value: Any) -> float | None:
@@ -267,7 +254,7 @@ def _scan_flow_records(
                     run_id=flow_id,
                     run_dir=flow_dir,
                     stage="flow",
-                    reason=_format_problems(report["problems"]),
+                    reason=format_problems(report["problems"]),
                 )
         timings = _timings_from(manifest, flow_metrics)
         train_s = _finite_float_or_none(
@@ -380,7 +367,7 @@ def _scan_sample_records(
                     run_id=run_id,
                     run_dir=sample_dir,
                     stage="sample",
-                    reason=_format_problems(report["problems"]),
+                    reason=format_problems(report["problems"]),
                 )
         timings = _timings_from(manifest, sample_metrics)
         if sample_metrics and sample_metrics.get("finite") is False:
@@ -499,7 +486,7 @@ def _scan_evaluation_records(
                     run_id=eval_id,
                     run_dir=eval_dir,
                     stage="evaluate",
-                    reason=_format_problems(report["problems"]),
+                    reason=format_problems(report["problems"]),
                 )
         metrics: dict[str, Any] = {}
         metrics_path = eval_dir / "metrics.json"
@@ -2031,6 +2018,70 @@ def _full_runtime_overrides(options: dict[str, Any]) -> dict[str, Any]:
     return overrides
 
 
+def build_full_eval_args(
+    *,
+    sample_dir: Path,
+    eval_id: str,
+    evaluation_cfg: dict[str, Any],
+    training: dict[str, Any],
+    data_root: str,
+    remote_args: list[str],
+    reuse_flag: str,
+    extractor_dir_arg: str | Path | None,
+    extractor_dir: Path,
+    extractor_id: str,
+) -> list[str]:
+    """Build one full-preset evaluate CLI invocation from the locked protocol."""
+    args: list[str] = [
+        "evaluate",
+        "--run-dir",
+        str(sample_dir),
+        "--eval-id",
+        eval_id,
+        "--pr-k",
+        str(int(evaluation_cfg.get("pr_k", 3))),
+        "--chunk-size",
+        str(int(evaluation_cfg.get("chunk_size", 1024))),
+        "--batch-size",
+        str(int(evaluation_cfg.get("batch_size", 256))),
+        "--png-max-images",
+        str(int(training.get("png_max_images", 16))),
+        "--data-root",
+        data_root,
+        *remote_args,
+        reuse_flag,
+    ]
+    if extractor_dir_arg is not None:
+        args.extend(["--extractor-dir", str(extractor_dir)])
+    else:
+        args.extend(["--extractor-id", extractor_id])
+    if not bool(evaluation_cfg.get("memory_check", False)):
+        args.append("--no-memory-check")
+    else:
+        if evaluation_cfg.get("memory_quantile") is not None:
+            args.extend(
+                [
+                    "--memory-quantile",
+                    str(float(evaluation_cfg["memory_quantile"])),
+                ]
+            )
+        if evaluation_cfg.get("memory_max_cases") is not None:
+            args.extend(
+                [
+                    "--memory-max-cases",
+                    str(int(evaluation_cfg["memory_max_cases"])),
+                ]
+            )
+        if evaluation_cfg.get("memory_train_samples") is not None:
+            args.extend(
+                [
+                    "--memory-train-samples",
+                    str(int(evaluation_cfg["memory_train_samples"])),
+                ]
+            )
+    return args
+
+
 def _append_max_sample_flags(
     args: list[str], training: dict[str, Any], *, prefixes: dict[str, str]
 ) -> None:
@@ -2066,6 +2117,7 @@ def _select_pair_geometry(
     dataset: str = "mnist",
 ) -> dict[str, Any]:
     from .protocol import (
+        collect_referenced_geometry_ids,
         discover_geometry_summaries,
         read_geometry_summary,
         select_geometry_summary,
@@ -2078,16 +2130,16 @@ def _select_pair_geometry(
         return summary
     summaries = discover_geometry_summaries(layout, dataset=dataset, dim=dim, seed=seed)
     codec_fields = _read_codec_manifest_fields(codec_dir)
-    matched = summaries
-    if codec_fields.get("codec_id"):
-        filtered = [
-            entry
-            for entry in summaries
-            if entry.get("codec_id") in (None, codec_fields["codec_id"])
-        ]
-        if filtered:
-            matched = filtered
-    selected = select_geometry_summary(matched)
+    references = collect_referenced_geometry_ids(layout.root, dataset).get(
+        (int(dim), int(seed)), {}
+    )
+    selected = select_geometry_summary(
+        summaries,
+        referenced_ids=references,
+        codec_id=codec_fields.get("codec_id"),
+        normalization_id=codec_fields.get("normalization_id"),
+        split_id=codec_fields.get("split_id"),
+    )
     if selected is None:
         missing = f"no geometry run found under {layout.root / 'geometry' / dataset / f'D_{dim}' / f'seed_{seed}'}"
         return {
@@ -2888,53 +2940,18 @@ def _run_full_experiment(
                 n_samples=int(entry["n_samples"]),
                 split=split_name,
             )
-            eval_args = [
-                "evaluate",
-                "--run-dir",
-                str(sample_dir),
-                "--eval-id",
-                eval_id,
-                "--pr-k",
-                str(int(evaluation_cfg.get("pr_k", 3))),
-                "--chunk-size",
-                str(int(evaluation_cfg.get("chunk_size", 1024))),
-                "--batch-size",
-                str(int(evaluation_cfg.get("batch_size", 256))),
-                "--png-max-images",
-                str(int(training.get("png_max_images", 16))),
-                "--data-root",
-                data_root,
-                *_remote_args(),
-                reuse_flag,
-            ]
-            if extractor_dir_arg is not None:
-                eval_args.extend(["--extractor-dir", str(extractor_dir)])
-            else:
-                eval_args.extend(["--extractor-id", extractor_id])
-            if not bool(evaluation_cfg.get("memory_check", False)):
-                eval_args.append("--no-memory-check")
-            else:
-                if evaluation_cfg.get("memory_quantile") is not None:
-                    eval_args.extend(
-                        [
-                            "--memory-quantile",
-                            str(float(evaluation_cfg["memory_quantile"])),
-                        ]
-                    )
-                if evaluation_cfg.get("memory_max_cases") is not None:
-                    eval_args.extend(
-                        [
-                            "--memory-max-cases",
-                            str(int(evaluation_cfg["memory_max_cases"])),
-                        ]
-                    )
-                if evaluation_cfg.get("memory_train_samples") is not None:
-                    eval_args.extend(
-                        [
-                            "--memory-train-samples",
-                            str(int(evaluation_cfg["memory_train_samples"])),
-                        ]
-                    )
+            eval_args = build_full_eval_args(
+                sample_dir=sample_dir,
+                eval_id=eval_id,
+                evaluation_cfg=evaluation_cfg,
+                training=training,
+                data_root=data_root,
+                remote_args=list(_remote_args()),
+                reuse_flag=reuse_flag,
+                extractor_dir_arg=extractor_dir_arg,
+                extractor_dir=extractor_dir,
+                extractor_id=extractor_id,
+            )
             eval_label = (
                 f"{group}_D{dim}_seed{seed}_flow_{entry['flow_id']}_split_{split_name}"
             )

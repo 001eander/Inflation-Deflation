@@ -15,6 +15,7 @@ import numpy as np
 
 from image_generation.artifacts import Layout
 from image_generation.common import sha256_file
+from image_generation.full_summary import collect_full_summary
 from image_generation.protocol import (
     PROTOCOL_NAME,
     PROTOCOL_NAME_CIFAR10_FULL,
@@ -23,6 +24,12 @@ from image_generation.protocol import (
     build_mnist_protocol,
     make_full_eval_id,
     write_protocol,
+)
+from image_generation.report import (
+    PRIMARY_PAIRS,
+    collect_image_dataset_report,
+    compute_report_paired_differences,
+    evaluate_dataset_hypotheses,
 )
 from tests.image_generation._helpers import run_main
 
@@ -2621,7 +2628,6 @@ class ReportCliTest(unittest.TestCase):
             base = Path(tmp)
             output_root = base / "outputs"
             analysis_root = base / "analysis"
-            logs_root = base / "logs"
             sphere_dir = base / "sphere_correlated"
             sphere_dir.mkdir()
             (sphere_dir / "sentinel.txt").write_text("baseline", encoding="utf-8")
@@ -2634,10 +2640,6 @@ class ReportCliTest(unittest.TestCase):
                 str(output_root),
                 "--analysis-root",
                 str(analysis_root),
-                "--logs-root",
-                str(logs_root),
-                "--job-tag",
-                "report_job",
                 "--datasets",
                 "mnist,cifar10,synthetic",
                 "--png-max-images",
@@ -2800,6 +2802,327 @@ class ReportCliTest(unittest.TestCase):
             self.assertFalse(stale.exists())
             self.assertTrue((report_dir / "report.md").is_file())
             self.assertTrue((other / "keep.txt").is_file())
+
+
+class ReportSpecReviewRegressionTest(unittest.TestCase):
+    def _h2_paired_entries(
+        self, split: str, improvements: dict[int, float]
+    ) -> list[dict[str, Any]]:
+        entries: list[dict[str, Any]] = []
+        for dim, improvement in improvements.items():
+            for seed in (0, 1, 2):
+                entries.append(
+                    {
+                        "dataset": "mnist",
+                        "D": int(dim),
+                        "seed": int(seed),
+                        "split": split,
+                        "variance": 0.001,
+                        "match_mode": None,
+                        "pair": "C-A",
+                        "group_left": "C",
+                        "group_right": "A",
+                        "alpha": None,
+                        "diff_frechet_distance": -float(improvement),
+                        "diff_recall": 0.0,
+                        "status": "ok",
+                        "primary": True,
+                    }
+                )
+        return entries
+
+    def _h2_dataset_report(
+        self,
+        *,
+        splits: tuple[str, ...],
+        codec_reconstruction: list[dict[str, Any]],
+    ) -> dict[str, Any]:
+        dims = (4, 8, 16)
+        seeds = (0, 1, 2)
+        improvements = {4: 0.1, 8: 0.2, 16: 0.3}
+        protocol = build_mnist_protocol(
+            dims="4,8,16",
+            seeds="0,1,2",
+            variances="0,0.001",
+            match_modes="matched_energy",
+            alphas="0,1",
+            n_samples=8,
+        )
+        paired: list[dict[str, Any]] = []
+        for split in splits:
+            paired.extend(self._h2_paired_entries(split, improvements))
+        geometry_rows = [
+            {
+                "D": dim,
+                "seed": seed,
+                "status": "ok",
+                "d_used": 2,
+                "d_est": 2.0,
+                "geometry_id": f"geo_mnist_D{dim}_seed{seed}",
+                "selected": True,
+                "rounding_rule": "round",
+                "run_dir": f"/tmp/geo_mnist_D{dim}_seed{seed}",
+            }
+            for dim in dims
+            for seed in seeds
+        ]
+        return {
+            "dataset": "mnist",
+            "protocol": protocol,
+            "splits": list(splits),
+            "paired_differences": paired,
+            "pca_paired_differences": [],
+            "geometry_dimensions": geometry_rows,
+            "codec_reconstruction": codec_reconstruction,
+        }
+
+    def test_h2_reconstruction_rows_are_strictly_split_isolated(self) -> None:
+        val_rows = [
+            {
+                "D": dim,
+                "seed": seed,
+                "split": "val",
+                "psnr_db": 10.0,
+                "rmse": 1.0,
+                "finite": True,
+            }
+            for dim in (4, 8, 16)
+            for seed in (0, 1, 2)
+        ]
+        report = self._h2_dataset_report(
+            splits=("val", "test"), codec_reconstruction=val_rows
+        )
+        _entries, by_split = evaluate_dataset_hypotheses(report, None)
+        self.assertEqual(by_split["val"]["H2"]["verdict"], "支持")
+        self.assertEqual(by_split["test"]["H2"]["verdict"], "证据不足")
+        test_h2 = by_split["test"]["H2"]["details"]
+        self.assertEqual(test_h2["reconstruction_rows"], [])
+        self.assertTrue(
+            all(
+                item["n"] == 0 and item["psnr_db_mean"] is None
+                for item in test_h2["reconstruction"]
+            )
+        )
+
+        mixed_rows = list(val_rows) + [
+            {
+                "D": dim,
+                "seed": seed,
+                "split": "test",
+                "psnr_db": 30.0,
+                "rmse": 0.5,
+                "finite": True,
+            }
+            for dim in (4, 8, 16)
+            for seed in (0, 1, 2)
+        ]
+        report_mixed = self._h2_dataset_report(
+            splits=("val", "test"), codec_reconstruction=mixed_rows
+        )
+        _entries_mixed, by_split_mixed = evaluate_dataset_hypotheses(report_mixed, None)
+        test_details = by_split_mixed["test"]["H2"]["details"]
+        self.assertEqual(len(test_details["reconstruction_rows"]), 9)
+        for item in test_details["reconstruction"]:
+            self.assertEqual(item["n"], 3)
+            self.assertAlmostEqual(item["psnr_db_mean"], 30.0)
+            self.assertAlmostEqual(item["rmse_mean"], 0.5)
+
+    def test_paired_lookup_and_not_evaluable_are_isolated_by_split(self) -> None:
+        def row(split: str, group: str, variance: float) -> dict[str, Any]:
+            metrics = _metric_values(
+                dataset="mnist",
+                dim=4,
+                seed=0,
+                variance=variance,
+                group=group,
+                alpha=None,
+                match_mode=None,
+            )
+            return {
+                "dataset": "mnist",
+                "split": split,
+                "D": 4,
+                "seed": 0,
+                "variance": variance,
+                "match_mode": None,
+                "group": group,
+                "alpha": None,
+                "source": "full",
+                "finite": True,
+                "sample_status": "ok",
+                "evaluation_status": "ok",
+                "sample_run_id": f"sample_{group}_{split}",
+                "sample_run_dir": f"/tmp/{split}/{group}",
+                "evaluation_run_id": f"eval_{group}_{split}",
+                "evaluation_run_dir": f"/tmp/eval/{split}/{group}",
+                **metrics,
+            }
+
+        mixed_rows = [
+            row("val", "A", 0.0),
+            row("val", "B", 0.001),
+            row("val", "C", 0.001),
+            row("test", "A", 0.0),
+            row("test", "B", 0.001),
+            row("test", "C", 0.001),
+        ]
+        val_skip = {
+            "dataset": "mnist",
+            "split": "val",
+            "D": 4,
+            "seed": 0,
+            "variance": 0.001,
+            "match_mode": None,
+            "group": "B",
+            "alpha": None,
+            "run_id": "val_B_skip",
+            "path": "/tmp/val_B",
+            "reason": "val geometry not evaluable",
+        }
+        test_skip = {
+            **val_skip,
+            "split": "test",
+            "group": "C",
+            "run_id": "test_C_skip",
+            "path": "/tmp/test_C",
+            "reason": "test geometry not evaluable",
+        }
+        test_pairs = compute_report_paired_differences(
+            mixed_rows,
+            dims=[4],
+            seeds=[0],
+            variances=[0.0, 0.001],
+            match_modes=["matched_energy"],
+            alphas=[0.0],
+            split="test",
+            pairs=PRIMARY_PAIRS,
+            not_evaluable=[val_skip],
+            dataset="mnist",
+        )
+        by_pair = {entry["pair"]: entry for entry in test_pairs}
+        self.assertEqual(by_pair["B-A"]["status"], "ok")
+        self.assertEqual(by_pair["B-A"]["left"]["sample_run_id"], "sample_B_test")
+        self.assertEqual(by_pair["C-B"]["status"], "ok")
+        self.assertEqual(by_pair["C-A"]["status"], "ok")
+
+        test_pairs_with_skip = compute_report_paired_differences(
+            mixed_rows,
+            dims=[4],
+            seeds=[0],
+            variances=[0.0, 0.001],
+            match_modes=["matched_energy"],
+            alphas=[0.0],
+            split="test",
+            pairs=PRIMARY_PAIRS,
+            not_evaluable=[val_skip, test_skip],
+            dataset="mnist",
+        )
+        by_pair_skip = {entry["pair"]: entry for entry in test_pairs_with_skip}
+        self.assertEqual(by_pair_skip["B-A"]["status"], "ok")
+        self.assertEqual(by_pair_skip["C-B"]["status"], "not_evaluable")
+        self.assertIn("test geometry not evaluable", by_pair_skip["C-B"]["reason"])
+        self.assertNotIn("val geometry", str(by_pair_skip["C-B"]))
+
+    def test_report_and_summary_select_referenced_geometry_run(self) -> None:
+        import shutil
+
+        with tempfile.TemporaryDirectory() as tmp:
+            output_root = Path(tmp) / "outputs"
+            _write_image_fixture(
+                output_root,
+                dataset="mnist",
+                dims=(4,),
+                seeds=(0,),
+                variances=(0.0, 0.001),
+                match_modes=("matched_energy",),
+                alphas=(0.0, 1.0),
+                memory_fixture=False,
+            )
+            layout = Layout(output_root)
+            referenced_id = "geo_mnist_D4_seed0"
+            original_dir = layout.geometry_dir("mnist", 4, 0, referenced_id)
+            unused_id = "aaa_unused_geometry"
+            unused_dir = layout.geometry_dir("mnist", 4, 0, unused_id)
+            shutil.copytree(original_dir, unused_dir)
+            for name in ("geometry.json", "manifest.json", "config.json", "twonn.json"):
+                path = unused_dir / name
+                data = json.loads(path.read_text(encoding="utf-8"))
+                data["geometry_id"] = unused_id
+                if name == "config.json" and isinstance(data.get("config"), dict):
+                    data["config"]["geometry_id"] = unused_id
+                if name in ("geometry.json", "manifest.json", "twonn.json"):
+                    data["d_used"] = 3
+                    data["tangent_dim"] = 3
+                    if name == "geometry.json":
+                        data["evaluation_tangent_dim"] = 3
+                path.write_text(json.dumps(data), encoding="utf-8")
+
+            report = collect_image_dataset_report(output_root, "mnist")
+            rows = [
+                row
+                for row in report["geometry_dimensions"]
+                if row["D"] == 4 and row["seed"] == 0
+            ]
+            selected = [row for row in rows if row.get("selected")]
+            self.assertEqual(len(selected), 1)
+            self.assertEqual(selected[0]["geometry_id"], referenced_id)
+            self.assertEqual(selected[0]["d_used"], 2)
+            self.assertEqual(selected[0]["selection_reason"], "referenced_by_runs")
+            self.assertGreater(selected[0]["referenced_run_count"], 0)
+            self.assertIn(referenced_id, selected[0]["referenced_geometry_ids"])
+            self.assertFalse(
+                any(
+                    row["geometry_id"] == unused_id and row.get("selected")
+                    for row in rows
+                )
+            )
+            self.assertEqual(
+                report["geometry_selection"][0]["geometry_id"], referenced_id
+            )
+            self.assertEqual(
+                report["geometry_selection"][0]["selection_reason"],
+                "referenced_by_runs",
+            )
+
+            summary = collect_full_summary(output_root, dataset="mnist", split="val")
+            self.assertEqual(
+                summary["geometry_selection"][0]["geometry_id"], referenced_id
+            )
+            self.assertEqual(
+                summary["geometry_selection"][0]["selection_reason"],
+                "referenced_by_runs",
+            )
+            selected_geometry_records = [
+                record for record in summary["geometry"] if record.get("selected")
+            ]
+            self.assertEqual(selected_geometry_records[0]["geometry_id"], referenced_id)
+
+    def test_report_cli_leaves_existing_cache_untouched(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            output_root = base / "outputs"
+            analysis_root = base / "analysis"
+            _write_synthetic_fixture(output_root)
+            cache_file = output_root / "cache" / "memory" / "sentinel.json"
+            cache_file.parent.mkdir(parents=True)
+            cache_file.write_text('{"sentinel": true}\n', encoding="utf-8")
+            before = _snapshot_tree(output_root)
+            code, stdout, stderr = run_main(
+                [
+                    "report",
+                    "--output-root",
+                    str(output_root),
+                    "--analysis-root",
+                    str(analysis_root),
+                    "--report-tag",
+                    "cache_readonly_tag",
+                    "--datasets",
+                    "synthetic",
+                ]
+            )
+            self.assertEqual(code, 0, msg=stdout + stderr)
+            self.assertEqual(_snapshot_tree(output_root), before)
+            self.assertTrue(cache_file.is_file())
 
 
 if __name__ == "__main__":

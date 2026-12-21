@@ -102,11 +102,96 @@ def _as_id_array(value: Any, *, name: str, context: str) -> np.ndarray:
     return array.astype(np.int64, copy=False)
 
 
+def build_neighbor_index(
+    library: Any, *, context: str = "nearest neighbor search"
+) -> cKDTree:
+    """Validate a feature library and build one reusable exact k-d tree."""
+    library_array = _as_feature_matrix(library, name="library", context=context)
+    return cKDTree(library_array)
+
+
+def _validated_k(k: Any, library_size: int, context: str) -> int:
+    if isinstance(k, bool) or not isinstance(k, (int, np.integer)) or int(k) < 1:
+        raise NeighborError(f"k must be a positive integer in {context}, got {k!r}")
+    k_value = int(k)
+    if k_value > library_size:
+        raise NeighborError(
+            f"k={k_value} exceeds library size {library_size} in {context}"
+        )
+    return k_value
+
+
+def _query_index_validated(
+    index: cKDTree,
+    query_array: np.ndarray,
+    *,
+    k_value: int,
+    chunk_size: int | None,
+    context: str,
+) -> dict[str, np.ndarray]:
+    if chunk_size is not None:
+        if (
+            isinstance(chunk_size, bool)
+            or not isinstance(chunk_size, (int, np.integer))
+            or int(chunk_size) < 1
+        ):
+            raise NeighborError(
+                f"chunk_size must be a positive integer in {context}, "
+                f"got {chunk_size!r}"
+            )
+        chunk = int(chunk_size)
+    else:
+        chunk = None
+    total = len(query_array)
+    distances = np.empty((total, k_value), dtype=np.float64)
+    indices = np.empty((total, k_value), dtype=np.int64)
+    if chunk is None:
+        chunk = max(total, 1)
+    for start in range(0, total, chunk):
+        stop = min(start + chunk, total)
+        batch_distances, batch_indices = index.query(
+            query_array[start:stop], k=k_value, workers=1
+        )
+        distances[start:stop] = np.asarray(batch_distances, dtype=np.float64).reshape(
+            stop - start, k_value
+        )
+        indices[start:stop] = np.asarray(batch_indices, dtype=np.int64).reshape(
+            stop - start, k_value
+        )
+    if not np.all(np.isfinite(distances)):
+        raise NeighborError(f"non-finite nearest-neighbor distances in {context}")
+    return {"distances": distances, "indices": indices}
+
+
+def query_neighbor_index(
+    index: cKDTree,
+    queries: Any,
+    *,
+    k: int = 1,
+    chunk_size: int | None = None,
+    context: str = "nearest neighbor search",
+) -> dict[str, np.ndarray]:
+    """Query a prebuilt exact k-d tree in chunks with identical results."""
+    if not isinstance(index, cKDTree):
+        raise NeighborError(f"index must be a cKDTree in {context}")
+    query_array = _as_feature_matrix(queries, name="queries", context=context)
+    if query_array.shape[1] != int(index.m):
+        raise NeighborError(
+            f"feature dimension mismatch in {context}: expected {int(index.m)}, "
+            f"got queries shape {tuple(query_array.shape)}"
+        )
+    k_value = _validated_k(k, int(index.n), context)
+    return _query_index_validated(
+        index, query_array, k_value=k_value, chunk_size=chunk_size, context=context
+    )
+
+
 def nearest_neighbor_search(
     queries: Any,
     library: Any,
     *,
     k: int = 1,
+    chunk_size: int | None = None,
     context: str = "nearest neighbor search",
 ) -> dict[str, np.ndarray]:
     """Exact Euclidean k-nearest neighbors of queries in a feature library."""
@@ -117,22 +202,11 @@ def nearest_neighbor_search(
         context=context,
         expected_dim=query_array.shape[1],
     )
-    if isinstance(k, bool) or not isinstance(k, (int, np.integer)) or int(k) < 1:
-        raise NeighborError(f"k must be a positive integer in {context}, got {k!r}")
-    k_value = int(k)
-    if k_value > len(library_array):
-        raise NeighborError(
-            f"k={k_value} exceeds library size {len(library_array)} in {context}"
-        )
+    k_value = _validated_k(k, len(library_array), context)
     tree = cKDTree(library_array)
-    distances, indices = tree.query(query_array, k=k_value, workers=1)
-    distances = np.asarray(distances, dtype=np.float64).reshape(
-        len(query_array), k_value
+    return _query_index_validated(
+        tree, query_array, k_value=k_value, chunk_size=chunk_size, context=context
     )
-    indices = np.asarray(indices, dtype=np.int64).reshape(len(query_array), k_value)
-    if not np.all(np.isfinite(distances)):
-        raise NeighborError(f"non-finite nearest-neighbor distances in {context}")
-    return {"distances": distances, "indices": indices}
 
 
 def nearest_neighbor_distance_stats(distances: Any) -> dict[str, Any]:
@@ -299,6 +373,9 @@ def analyze_memory(
     memory_quantile: float = 0.05,
     max_cases: int = 10,
     extractor_info: dict[str, Any] | None = None,
+    train_index: cKDTree | None = None,
+    heldout_result: MemoryDistanceResult | None = None,
+    chunk_size: int | None = 4096,
     context: str = "memory analysis",
 ) -> MemoryAnalysis:
     """Compare generated/held-out image-feature 1-NN distances to training."""
@@ -333,16 +410,70 @@ def analyze_memory(
             f"heldout_ids length {len(heldout_id_array)} does not match heldout "
             f"features {len(heldout)} ({context})"
         )
-    heldout_nn = nearest_neighbor_search(
-        heldout, train, k=1, context=f"{context} heldout"
-    )
-    heldout_distances = heldout_nn["distances"][:, 0]
-    heldout_neighbor_indices = heldout_nn["indices"][:, 0]
-    heldout_result = MemoryDistanceResult(
-        distances=heldout_distances,
-        neighbor_indices=heldout_neighbor_indices,
-        neighbor_ids=train_id_array[heldout_neighbor_indices],
-    )
+    if train_index is None:
+        train_index = build_neighbor_index(train, context=context)
+    elif not isinstance(train_index, cKDTree):
+        raise NeighborError(f"train_index must be a cKDTree ({context})")
+    elif int(train_index.n) != len(train) or int(train_index.m) != train.shape[1]:
+        raise NeighborError(
+            f"train_index shape does not match train features {tuple(train.shape)} "
+            f"({context})"
+        )
+    if heldout_result is not None:
+        heldout_distances = np.asarray(heldout_result.distances, dtype=np.float64)
+        if heldout_distances.ndim != 1 or len(heldout_distances) != len(heldout):
+            raise NeighborError(
+                f"cached heldout distances must be 1-D with length {len(heldout)} "
+                f"({context})"
+            )
+        if not np.all(np.isfinite(heldout_distances)):
+            raise NeighborError(f"non-finite cached heldout distances ({context})")
+        heldout_neighbor_indices = heldout_result.neighbor_indices
+        if (
+            not isinstance(heldout_neighbor_indices, np.ndarray)
+            or heldout_neighbor_indices.ndim != 1
+            or len(heldout_neighbor_indices) != len(heldout)
+            or not np.issubdtype(heldout_neighbor_indices.dtype, np.integer)
+        ):
+            raise NeighborError(
+                f"cached heldout neighbor indices must be integer 1-D with length "
+                f"{len(heldout)} ({context})"
+            )
+        heldout_neighbor_indices = heldout_neighbor_indices.astype(np.int64, copy=False)
+        if np.any(heldout_neighbor_indices < 0) or np.any(
+            heldout_neighbor_indices >= len(train)
+        ):
+            raise NeighborError(
+                f"cached heldout neighbor index out of range ({context})"
+            )
+        expected_neighbor_ids = train_id_array[heldout_neighbor_indices]
+        cached_neighbor_ids = _as_id_array(
+            heldout_result.neighbor_ids, name="heldout_neighbor_ids", context=context
+        )
+        if not np.array_equal(cached_neighbor_ids, expected_neighbor_ids):
+            raise NeighborError(
+                f"cached heldout neighbor ids do not match train ids ({context})"
+            )
+        heldout_result = MemoryDistanceResult(
+            distances=heldout_distances,
+            neighbor_indices=heldout_neighbor_indices,
+            neighbor_ids=expected_neighbor_ids,
+        )
+    else:
+        heldout_nn = query_neighbor_index(
+            train_index,
+            heldout,
+            k=1,
+            chunk_size=chunk_size,
+            context=f"{context} heldout",
+        )
+        heldout_distances = heldout_nn["distances"][:, 0]
+        heldout_neighbor_indices = heldout_nn["indices"][:, 0]
+        heldout_result = MemoryDistanceResult(
+            distances=heldout_distances,
+            neighbor_indices=heldout_neighbor_indices,
+            neighbor_ids=train_id_array[heldout_neighbor_indices],
+        )
     threshold = float(np.quantile(heldout_distances, quantile))
     extreme_threshold = float(np.min(heldout_distances))
     heldout_stats = nearest_neighbor_distance_stats(heldout_distances)
@@ -369,8 +500,12 @@ def analyze_memory(
                 f"generated_sample_ids[{raw_label}] length {len(sample_ids)} does "
                 f"not match features {len(features)} ({context})"
             )
-        nn = nearest_neighbor_search(
-            features, train, k=1, context=f"{context} group {raw_label}"
+        nn = query_neighbor_index(
+            train_index,
+            features,
+            k=1,
+            chunk_size=chunk_size,
+            context=f"{context} group {raw_label}",
         )
         distances = nn["distances"][:, 0]
         neighbor_indices = nn["indices"][:, 0]
@@ -937,6 +1072,7 @@ __all__ = [
     "MemoryDistanceResult",
     "NeighborError",
     "analyze_memory",
+    "build_neighbor_index",
     "detect_memory_cases",
     "ks_distance",
     "load_codec_split_ids",
@@ -944,6 +1080,7 @@ __all__ = [
     "memory_check_from_features",
     "nearest_neighbor_distance_stats",
     "nearest_neighbor_search",
+    "query_neighbor_index",
     "render_memory_distance_plot",
     "render_memory_examples_png",
     "verify_codec_banks",

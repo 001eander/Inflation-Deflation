@@ -259,6 +259,42 @@ class MnistFullOrchestrationTest(unittest.TestCase):
             "mnist", self.dim, self.seed, flow_id, y_batch_id, artifact_id
         )
 
+    def test_00_full_eval_args_enable_memory_check_by_default(self) -> None:
+        from image_generation.experiments import build_full_eval_args
+
+        protocol = load_protocol(self.layout.protocol_path(PROTOCOL_NAME))
+        args = build_full_eval_args(
+            sample_dir=self.tmp / "sample",
+            eval_id="eval_memory_args",
+            evaluation_cfg=protocol["evaluation"],
+            training=protocol["training"],
+            data_root=str(self.data_root),
+            remote_args=["--output-root", str(self.output_root)],
+            reuse_flag="--skip-existing",
+            extractor_dir_arg=None,
+            extractor_dir=Path(self.tmp / "extractor"),
+            extractor_id=MNIST_EXTRACTOR_ID,
+        )
+        self.assertNotIn("--no-memory-check", args)
+        self.assertIn("--memory-quantile", args)
+        self.assertIn("--memory-max-cases", args)
+        if protocol["evaluation"].get("memory_train_samples") is not None:
+            self.assertIn("--memory-train-samples", args)
+        disabled = build_full_eval_args(
+            sample_dir=self.tmp / "sample",
+            eval_id="eval_no_memory_args",
+            evaluation_cfg={"memory_check": False, "pr_k": 3, "chunk_size": 4},
+            training=protocol["training"],
+            data_root=str(self.data_root),
+            remote_args=[],
+            reuse_flag="--skip-existing",
+            extractor_dir_arg=None,
+            extractor_dir=Path(self.tmp / "extractor"),
+            extractor_id=MNIST_EXTRACTOR_ID,
+        )
+        self.assertIn("--no-memory-check", disabled)
+        self.assertNotIn("--memory-quantile", disabled)
+
     def test_01_full_matrix_flows_samples_evals_and_manifest(self) -> None:
         protocol_path = self.layout.protocol_path(PROTOCOL_NAME)
         self.assertTrue(protocol_path.is_file())
@@ -274,6 +310,9 @@ class MnistFullOrchestrationTest(unittest.TestCase):
         self.assertEqual(
             protocol["runtime_overrides"]["geometry_dir"], str(self.geometry_dir)
         )
+        self.assertTrue(protocol["evaluation"]["memory_check"])
+        self.assertTrue(protocol["training"]["eval_memory_check"])
+        self.assertAlmostEqual(protocol["evaluation"]["memory_quantile"], 0.05)
 
         flow_a = default_flow_id("mnist", self.dim, self.seed)
         flow_b = default_flow_id(
@@ -442,6 +481,8 @@ class MnistFullOrchestrationTest(unittest.TestCase):
         eval_dirs = sorted(path for path in eval_root.iterdir() if path.is_dir())
         self.assertEqual(len(eval_dirs), len(expected_sample_dirs))
         eval_sample_dirs = set()
+        cache_status_counts: dict[str, int] = {}
+        cache_dirs: set[str] = set()
         for eval_dir in eval_dirs:
             report = verify_run(eval_dir)
             self.assertTrue(report["ok"], msg=f"{eval_dir}: {report['problems']}")
@@ -462,7 +503,44 @@ class MnistFullOrchestrationTest(unittest.TestCase):
                 "reconstruction_frechet_distance",
             ):
                 self.assertTrue(np.isfinite(metrics[key]), msg=f"{eval_dir}:{key}")
+            memory = metrics["memory"]
+            self.assertIsInstance(memory, dict, msg=str(eval_dir))
+            self.assertEqual(memory["extractor"]["extractor_id"], MNIST_EXTRACTOR_ID)
+            self.assertEqual(memory["neighbor_k"], 1)
+            group_label = memory["sample_group"]
+            self.assertIn(group_label, memory["groups"])
+            self.assertIn("distance_stats", memory["groups"][group_label])
+            self.assertIn("memory", memory["groups"][group_label])
+            self.assertGreaterEqual(metrics["timings"]["memory_s"], 0.0)
+            for rel_name in (
+                "memory.json",
+                "memory_distances.npz",
+                "memory_distances.png",
+                "memory_examples.png",
+                "library_verification.json",
+            ):
+                path = eval_dir / rel_name
+                self.assertTrue(path.is_file(), msg=str(path))
+                self.assertGreater(path.stat().st_size, 0)
+            reference_cache = memory["reference_cache"]
+            cache_status = reference_cache["cache_status"]
+            self.assertIn(cache_status, ("created", "rebuilt", "hit"))
+            cache_status_counts[cache_status] = (
+                cache_status_counts.get(cache_status, 0) + 1
+            )
+            cache_dirs.add(reference_cache["cache_dir"])
+            self.assertTrue(Path(reference_cache["cache_dir"]).is_dir())
+            self.assertTrue(
+                str(reference_cache["cache_dir"]).startswith(
+                    str(self.output_root / "cache" / "memory" / "mnist")
+                )
+            )
+            self.assertTrue(reference_cache["files"]["train_features"]["sha256"])
+            self.assertTrue(reference_cache["heldout_distances_sha256"])
             eval_sample_dirs.add(str(metrics["sample_run_dir"]))
+        self.assertEqual(len(cache_dirs), 1)
+        self.assertEqual(cache_status_counts.get("created", 0), 1)
+        self.assertEqual(cache_status_counts.get("hit", 0), len(eval_dirs) - 1)
         self.assertEqual(eval_sample_dirs, {str(path) for path in sample_dirs})
         self.assertEqual(
             {eval_dir.name for eval_dir in eval_dirs},
@@ -506,6 +584,8 @@ class MnistFullOrchestrationTest(unittest.TestCase):
             str(run_dir): _snapshot_tree(run_dir) for run_dir in sample_dirs
         }
         eval_snapshot = {str(run_dir): _snapshot_tree(run_dir) for run_dir in eval_dirs}
+        cache_root = next(iter(cache_dirs))
+        cache_snapshot = _snapshot_tree(Path(cache_root))
         protocol_bytes = protocol_path.read_bytes()
         protocol_mtime = protocol_path.stat().st_mtime_ns
         code, stdout, stderr = run_main(self.full_args)
@@ -520,6 +600,7 @@ class MnistFullOrchestrationTest(unittest.TestCase):
             self.assertEqual(_snapshot_tree(Path(path)), snapshot, msg=path)
         for path, snapshot in eval_snapshot.items():
             self.assertEqual(_snapshot_tree(Path(path)), snapshot, msg=path)
+        self.assertEqual(_snapshot_tree(Path(cache_root)), cache_snapshot)
         self.assertEqual(protocol_path.read_bytes(), protocol_bytes)
         self.assertEqual(protocol_path.stat().st_mtime_ns, protocol_mtime)
 
@@ -1407,10 +1488,24 @@ class LsfScriptTest(unittest.TestCase):
         self.assertIn("#BSUB -eo logs/lsf/", content)
         for excluded in ("gpu09", "gpu10", "gpu14", "gpu15", "gpu16", "gpu17", "gpu18"):
             self.assertIn(excluded, content)
-        syntax = subprocess.run(
-            ["bash", "-n", str(script)], capture_output=True, text=True, check=False
+        helper = (
+            repo_root / "scripts" / "image_generation" / "full_experiment_common.sh"
         )
-        self.assertEqual(syntax.returncode, 0, msg=syntax.stderr)
+        self.assertTrue(helper.is_file())
+        self.assertIn("full_experiment_common.sh", content)
+        helper_content = helper.read_text(encoding="utf-8")
+        self.assertIn("w${worker_index}.log", helper_content)
+        self.assertIn("w${worker_index}_check.log", helper_content)
+        self.assertIn("w${worker_index}_check.json", helper_content)
+        self.assertNotIn("_mnist_full.log", helper_content)
+        for syntax_script in (script, helper):
+            syntax = subprocess.run(
+                ["bash", "-n", str(syntax_script)],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(syntax.returncode, 0, msg=syntax.stderr)
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             env = {
@@ -1448,6 +1543,36 @@ class LsfScriptTest(unittest.TestCase):
             self.assertFalse((root / "out").exists())
             self.assertFalse((root / "analysis").exists())
             self.assertFalse((root / "logs").exists())
+
+            # Non-dry-run writes the AGENTS-compliant worker log name.
+            fake_repo = root / "fake_repo"
+            fake_repo.mkdir()
+            run_env = {
+                **env,
+                "REPO_ROOT": str(fake_repo),
+                "LSB_JOBNAME": "mnist_script_test",
+                "LSB_JOBID": "4242",
+                "RUN_CHECK": "0",
+            }
+            run = subprocess.run(
+                [
+                    "bash",
+                    str(script),
+                    "--worker-index",
+                    "0",
+                    "--worker-count",
+                    "1",
+                ],
+                capture_output=True,
+                text=True,
+                env=run_env,
+                cwd=str(repo_root),
+                check=False,
+            )
+            self.assertEqual(run.returncode, 0, msg=run.stderr + run.stdout)
+            job_log_dir = root / "logs" / "mnist_script_test_4242"
+            self.assertTrue((job_log_dir / "w0.log").is_file())
+            self.assertFalse((job_log_dir / "w0_mnist_full.log").exists())
 
 
 if __name__ == "__main__":

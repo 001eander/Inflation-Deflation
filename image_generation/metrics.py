@@ -30,6 +30,8 @@ from typing import Any
 
 import numpy as np
 
+from .common import positive_int
+
 DEFAULT_PR_K = 3
 DEFAULT_CHUNK_SIZE = 1024
 
@@ -75,12 +77,6 @@ def _validate_features(
     if not np.all(np.isfinite(array)):
         raise MetricError(f"non-finite values in {name} ({context})")
     return np.ascontiguousarray(array, dtype=np.float64)
-
-
-def _positive_int(value: Any, name: str) -> int:
-    if isinstance(value, bool) or int(value) < 1:
-        raise MetricError(f"{name} must be a positive integer, got {value!r}")
-    return int(value)
 
 
 def _symmetrize(matrix: np.ndarray) -> np.ndarray:
@@ -251,7 +247,7 @@ def improved_precision_recall(
     if isinstance(k, bool) or int(k) < 1:
         raise MetricError(f"k must be a positive integer, got {k!r}")
     k = int(k)
-    chunk_size = _positive_int(chunk_size, "chunk_size")
+    chunk_size = positive_int(chunk_size, "chunk_size", error_cls=MetricError)
     generated = _validate_features(
         generated_features, name="generated_features", context=context
     )

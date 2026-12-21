@@ -27,6 +27,7 @@ from .artifacts import (
 from .common import (
     atomic_write_json,
     format_float,
+    format_problems,
     sha256_file,
 )
 from .metrics import MetricError, validate_metric_values
@@ -41,6 +42,7 @@ from .protocol import (
     build_cifar10_protocol,
     build_full_plan,
     build_mnist_protocol,
+    collect_referenced_geometry_ids,
     discover_geometry_summaries,
     load_protocol,
     make_full_eval_id,
@@ -347,20 +349,6 @@ def default_full_report_tag(dataset: str = "mnist", split: str = "val") -> str:
 # ---------------------------------------------------------------------------
 
 
-def _format_problems(problems: list[dict[str, Any]]) -> str:
-    rendered = []
-    for problem in problems:
-        kind = problem.get("kind", "problem")
-        detail = (
-            problem.get("path")
-            or problem.get("file")
-            or problem.get("artifact_id")
-            or ""
-        )
-        rendered.append(f"{kind}:{detail}" if detail else str(kind))
-    return "; ".join(rendered) if rendered else "unknown"
-
-
 def _read_json_dict(path: Path) -> tuple[dict[str, Any], str | None]:
     if not path.is_file():
         return {}, f"missing JSON file: {path}"
@@ -537,7 +525,7 @@ class _RunInspector:
         if not report["ok"]:
             record["problems"].extend(report["problems"])
             record["status"] = "invalid"
-            record["reason"] = _format_problems(report["problems"])
+            record["reason"] = format_problems(report["problems"])
             self.cache[key] = record
             return record
         record["status"] = str(manifest_status)
@@ -1240,9 +1228,11 @@ def _scan_geometry(
     geometry_override: Path | None,
     anomalies: list[dict[str, Any]],
     not_evaluable: list[dict[str, Any]],
+    codec_records: dict[tuple[int, int], dict[str, Any]] | None = None,
 ) -> tuple[list[dict[str, Any]], dict[tuple[int, int], dict[str, Any]]]:
     geometry_records: list[dict[str, Any]] = []
     geometry_by_pair: dict[tuple[int, int], dict[str, Any]] = {}
+    references = collect_referenced_geometry_ids(output_root, dataset)
     for dim, seed in pairs:
         summaries = discover_geometry_summaries(
             layout, dataset=dataset, dim=dim, seed=seed
@@ -1305,7 +1295,38 @@ def _scan_geometry(
                 )
             record = dict(summary)
             geometry_records.append(record)
-        selected = select_geometry_summary(summaries)
+        ref_counts = references.get((int(dim), int(seed)), {})
+        codec_binding = (codec_records or {}).get((int(dim), int(seed)), {})
+        selected = select_geometry_summary(
+            summaries,
+            referenced_ids=ref_counts,
+            codec_id=codec_binding.get("codec_id"),
+            normalization_id=codec_binding.get("normalization_id"),
+            split_id=codec_binding.get("split_id"),
+        )
+        if selected is not None:
+            selected_id = str(selected.get("geometry_id") or "")
+            selected_dir = str(selected.get("geometry_dir") or "")
+            reference_count = int(ref_counts.get(selected_id, 0))
+            selected["selection_reason"] = (
+                "referenced_by_runs" if reference_count > 0 else "status_priority"
+            )
+            selected["referenced_run_count"] = reference_count
+            selected["referenced_geometry_ids"] = {
+                str(gid): int(count) for gid, count in sorted(ref_counts.items())
+            }
+            for record in geometry_records:
+                if (
+                    str(record.get("geometry_id") or "") == selected_id
+                    and str(record.get("geometry_dir") or "") == selected_dir
+                ):
+                    record["selected"] = True
+                    record["selection_reason"] = selected["selection_reason"]
+                    record["referenced_run_count"] = reference_count
+                    record["referenced_geometry_ids"] = dict(
+                        selected["referenced_geometry_ids"]
+                    )
+                    break
         if selected is None:
             missing_path = (
                 layout.root
@@ -1690,6 +1711,15 @@ def collect_full_summary(
     not_evaluable: list[dict[str, Any]] = []
     inspector = _RunInspector(anomalies)
 
+    codec_records, codec_reconstruction, extractor_record = _scan_codecs_and_extractor(
+        layout,
+        resolved_protocol,
+        pairs,
+        dataset=protocol_dataset,
+        inspector=inspector,
+        anomalies=anomalies,
+        roots=roots,
+    )
     geometry_records, geometry_by_pair = _scan_geometry(
         Path(output_root),
         layout,
@@ -1699,15 +1729,7 @@ def collect_full_summary(
         geometry_override=roots["geometry_dir"],
         anomalies=anomalies,
         not_evaluable=not_evaluable,
-    )
-    codec_records, codec_reconstruction, extractor_record = _scan_codecs_and_extractor(
-        layout,
-        resolved_protocol,
-        pairs,
-        dataset=protocol_dataset,
-        inspector=inspector,
-        anomalies=anomalies,
-        roots=roots,
+        codec_records=codec_records,
     )
 
     plan = build_full_plan(
@@ -3440,6 +3462,23 @@ def collect_full_summary(
         "not_evaluable": not_evaluable_list,
         "anomalies": anomalies_sorted,
         "geometry": geometry_records,
+        "geometry_selection": [
+            {
+                "D": int(dim),
+                "seed": int(seed),
+                "geometry_id": entry.get("geometry_id"),
+                "geometry_dir": entry.get("geometry_dir"),
+                "status": entry.get("status"),
+                "reason": entry.get("reason", ""),
+                "selection_reason": entry.get("selection_reason"),
+                "referenced_run_count": entry.get("referenced_run_count", 0),
+                "referenced_geometry_ids": entry.get("referenced_geometry_ids", {}),
+                "codec_id": entry.get("codec_id"),
+                "normalization_id": entry.get("normalization_id"),
+                "split_id": entry.get("split_id"),
+            }
+            for (dim, seed), entry in sorted(geometry_by_pair.items())
+        ],
         "codecs": [
             {
                 "D": dim,

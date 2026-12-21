@@ -32,8 +32,11 @@ from image_generation.common import (
     atomic_save_npy,
     atomic_save_npz,
     format_float,
+    format_problems,
+    is_completed_run,
     resolve_device,
     sha256_bytes,
+    sha256_file,
 )
 from image_generation.features import (
     MNIST_EXTRACTOR_ID,
@@ -46,6 +49,7 @@ from image_generation.flows import (
     normalize_dataset_name,
     normalize_match_mode,
 )
+from image_generation.memory_cache import load_or_build_memory_reference
 from image_generation.metrics import (
     MetricError,
     distribution_metrics,
@@ -101,31 +105,6 @@ PAIRED_CSV_COLUMNS: tuple[str, ...] = (
     "sample_e2e_s",
     "evaluation_e2e_s",
 )
-
-
-def _format_problems(problems: list[dict[str, Any]]) -> str:
-    rendered = []
-    for problem in problems:
-        kind = problem.get("kind", "problem")
-        detail = (
-            problem.get("path")
-            or problem.get("file")
-            or problem.get("artifact_id")
-            or ""
-        )
-        rendered.append(f"{kind}:{detail}" if detail else str(kind))
-    return "; ".join(rendered) if rendered else "unknown"  # pragma: no cover
-
-
-def _is_completed_run(run_dir: Path) -> bool:
-    manifest_path = run_dir / "manifest.json"
-    if not manifest_path.is_file():
-        return False
-    try:
-        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    except Exception:  # noqa: BLE001
-        return False
-    return manifest.get("status") in (STATUS_OK, STATUS_NOT_EVALUABLE)
 
 
 def _validate_token(token: str, name: str) -> str:
@@ -432,7 +411,7 @@ def _load_sample_target(
     if not report["ok"]:
         raise FlowError(
             f"sample run {run_id} at {run_dir} has invalid artifacts: "
-            f"{_format_problems(report['problems'])}"
+            f"{format_problems(report['problems'])}"
         )
     manifest = _load_json_object(run_dir / "manifest.json", label="sample manifest")
     config_doc = _load_json_object(run_dir / "config.json", label="sample config")
@@ -621,12 +600,18 @@ def _handle_evaluate_paired(args: argparse.Namespace) -> int:
     eval_id = coords["eval_id"]
     run_dir = layout.evaluation_dir(dataset, latent_dim, seed, eval_id)
     run_id = eval_id
-    if args.skip_existing and not args.force and _is_completed_run(run_dir):
+    if (
+        args.skip_existing
+        and not args.force
+        and is_completed_run(
+            run_dir, allowed_statuses=(STATUS_OK, STATUS_NOT_EVALUABLE)
+        )
+    ):
         report = verify_run(run_dir)
         if not report["ok"]:
             raise FlowError(
                 f"existing evaluation run {run_dir} has invalid artifacts: "
-                f"{_format_problems(report['problems'])}"
+                f"{format_problems(report['problems'])}"
             )
         print(f"skipping existing completed evaluation run: {run_dir}")
         return 0
@@ -923,11 +908,6 @@ def _handle_evaluate_paired(args: argparse.Namespace) -> int:
                     batch_size=batch_size,
                     context=f"paired evaluation {run_id} reference features",
                 )
-                train_features = extractor.extract(
-                    memory_splits["train_images"],
-                    batch_size=batch_size,
-                    context=f"paired evaluation {run_id} train memory features",
-                )
                 reconstruction_features = extractor.extract(
                     reference_item["reconstructed_images"],
                     batch_size=batch_size,
@@ -1062,18 +1042,49 @@ def _handle_evaluate_paired(args: argparse.Namespace) -> int:
 
             memory_started = time.perf_counter()
             try:
+                memory_reference = load_or_build_memory_reference(
+                    cache_root=layout.root,
+                    dataset=dataset,
+                    split=split,
+                    splits=memory_splits,
+                    splits_metadata_sha256=sha256_file(codec_dir / "splits.json"),
+                    extractor=extractor,
+                    extractor_info=extractor_info,
+                    heldout_features=reference_features,
+                    batch_size=batch_size,
+                    context=f"paired evaluation {run_id}",
+                )
+            except (NeighborError, ExtractorError) as exc:
+                raise FlowError(
+                    f"memory reference cache loading failed for paired evaluation "
+                    f"{run_id}: {exc}"
+                ) from exc
+            if not np.array_equal(
+                memory_reference.train_ids, memory_splits["train_ids"]
+            ):
+                raise FlowError(
+                    f"memory cache training IDs do not match split IDs for paired "
+                    f"evaluation {run_id}"
+                )
+            if not np.array_equal(memory_reference.heldout_ids, reference_ids):
+                raise FlowError(
+                    f"memory cache held-out IDs do not match reference split IDs for "
+                    f"paired evaluation {run_id}"
+                )
+            try:
                 memory_analysis = analyze_memory(
                     generated_features,
-                    reference_features,
-                    train_features,
-                    train_ids=memory_splits["train_ids"],
-                    heldout_ids=reference_ids,
+                    memory_reference.heldout_features,
+                    memory_reference.train_features,
+                    train_ids=memory_reference.train_ids,
+                    heldout_ids=memory_reference.heldout_ids,
                     generated_sample_ids={
                         item["label"]: item["sample_ids"] for item in loaded
                     },
                     memory_quantile=memory_quantile,
                     max_cases=memory_max_cases,
                     extractor_info=extractor_info,
+                    heldout_result=memory_reference.heldout_distance_result(),
                     context=f"paired evaluation {run_id}",
                 )
             except NeighborError as exc:
@@ -1107,6 +1118,7 @@ def _handle_evaluate_paired(args: argparse.Namespace) -> int:
                             "data_root",
                         )
                     },
+                    "reference_cache": memory_reference.summary(),
                     "files": {
                         "json": "memory.json",
                         "distances_npz": "memory_distances.npz",
@@ -1222,7 +1234,11 @@ def _handle_evaluate_paired(args: argparse.Namespace) -> int:
                     "reconstruction_features.npy",
                     reconstruction_features,
                 ),
-                ("memory_train_features", "memory_train_features.npy", train_features),
+                (
+                    "memory_train_features",
+                    "memory_train_features.npy",
+                    memory_reference.train_features,
+                ),
             ):
                 path = run_dir / filename
                 atomic_save_npy(path, np.ascontiguousarray(array, dtype=np.float32))

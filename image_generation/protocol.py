@@ -26,6 +26,7 @@ from .common import (
     atomic_write_json,
     format_float,
     git_commit,
+    json_safe,
     sha256_file,
     utc_now,
 )
@@ -132,7 +133,10 @@ DEFAULT_TRAINING: dict[str, Any] = {
     "max_train_samples": None,
     "max_val_samples": None,
     "max_test_samples": None,
-    "eval_memory_check": False,
+    "eval_memory_check": True,
+    "memory_quantile": 0.05,
+    "memory_max_cases": 10,
+    "memory_train_samples": None,
 }
 DEFAULT_CIFAR10_TRAINING: dict[str, Any] = {
     **DEFAULT_TRAINING,
@@ -261,20 +265,6 @@ def parse_match_modes(spec: Any, *, default: tuple[str, ...]) -> list[str]:
     return sorted(set(values))
 
 
-def _json_safe(value: Any) -> Any:
-    if isinstance(value, Path):
-        return str(value)
-    if isinstance(value, dict):
-        return {str(key): _json_safe(item) for key, item in value.items()}
-    if isinstance(value, (list, tuple)):
-        return [_json_safe(item) for item in value]
-    if isinstance(value, (np.integer,)):
-        return int(value)
-    if isinstance(value, (np.floating,)):
-        return float(value)
-    return value
-
-
 # ---------------------------------------------------------------------------
 # Pilot recommendation reference
 # ---------------------------------------------------------------------------
@@ -330,7 +320,7 @@ def read_pilot_reference(path: Path | str) -> dict[str, Any]:
         "recommended_sample_size": recommendation.get("recommended_sample_size"),
         "negative_results_count": len(recommendation.get("negative_results") or []),
         "anomalies_count": recommendation.get("anomalies_count"),
-        "recommendation": _json_safe(recommendation),
+        "recommendation": json_safe(recommendation),
     }
     return reference
 
@@ -343,8 +333,8 @@ def read_pilot_reference(path: Path | str) -> dict[str, Any]:
 def _source_entry(source: str, raw: Any = None, **extra: Any) -> dict[str, Any]:
     entry: dict[str, Any] = {"source": source}
     if raw is not None:
-        entry["raw"] = _json_safe(raw)
-    entry.update(_json_safe(extra))
+        entry["raw"] = json_safe(raw)
+    entry.update(json_safe(extra))
     return entry
 
 
@@ -541,7 +531,7 @@ def _build_protocol(
 
     training_config = dict(default_training)
     if training:
-        training_config.update(_json_safe(training))
+        training_config.update(json_safe(training))
     # Keep evaluation-related settings consistent with the locked training dict.
     pr_k = int(training_config.get("pr_k", 3))
     chunk_size = int(training_config.get("chunk_size", 1024))
@@ -595,31 +585,30 @@ def _build_protocol(
         "metric_aliases": dict(METRIC_ALIASES),
         "nll_policy": dict(NLL_POLICY),
     }
-    if dataset == "cifar10":
-        memory_quantile = float(training_config.get("memory_quantile", 0.05))
-        if (
-            not np.isfinite(memory_quantile)
-            or memory_quantile < 0.0
-            or memory_quantile > 1.0
-        ):
-            raise ProtocolError(
-                f"memory_quantile must be in [0, 1], got {memory_quantile!r}"
-            )
-        memory_max_cases = int(training_config.get("memory_max_cases", 10))
-        if memory_max_cases < 0:
-            raise ProtocolError("memory_max_cases must be non-negative")
-        memory_train_samples = training_config.get("memory_train_samples")
-        if memory_train_samples is not None and int(memory_train_samples) < 1:
-            raise ProtocolError("memory_train_samples must be positive or None")
-        evaluation.update(
-            {
-                "memory_quantile": memory_quantile,
-                "memory_max_cases": memory_max_cases,
-                "memory_train_samples": (
-                    None if memory_train_samples is None else int(memory_train_samples)
-                ),
-            }
+    memory_quantile = float(training_config.get("memory_quantile", 0.05))
+    if (
+        not np.isfinite(memory_quantile)
+        or memory_quantile < 0.0
+        or memory_quantile > 1.0
+    ):
+        raise ProtocolError(
+            f"memory_quantile must be in [0, 1], got {memory_quantile!r}"
         )
+    memory_max_cases = int(training_config.get("memory_max_cases", 10))
+    if memory_max_cases < 0:
+        raise ProtocolError("memory_max_cases must be non-negative")
+    memory_train_samples = training_config.get("memory_train_samples")
+    if memory_train_samples is not None and int(memory_train_samples) < 1:
+        raise ProtocolError("memory_train_samples must be positive or None")
+    evaluation.update(
+        {
+            "memory_quantile": memory_quantile,
+            "memory_max_cases": memory_max_cases,
+            "memory_train_samples": (
+                None if memory_train_samples is None else int(memory_train_samples)
+            ),
+        }
+    )
     dataset_label = "MNIST" if dataset == "mnist" else "CIFAR-10"
     grid_text = ",".join(format_float(float(value)) for value in initial_variances)
     extractor_label = (
@@ -677,7 +666,7 @@ def _build_protocol(
         "match_modes_source": match_modes_source,
         "alphas_source": alphas_source,
         "geometry_source": geometry_source,
-        "overrides": _json_safe(runtime_overrides or {}),
+        "overrides": json_safe(runtime_overrides or {}),
         "rationale": rationale,
         "git_commit": git_commit(),
         "locked_at": utc_now(),
@@ -716,10 +705,10 @@ def _build_protocol(
         "evaluation": evaluation,
         "data_root": str(data_root),
         "training": training_config,
-        "runtime_overrides": _json_safe(runtime_overrides or {}),
+        "runtime_overrides": json_safe(runtime_overrides or {}),
         "selection": selection,
     }
-    return _json_safe(protocol)
+    return json_safe(protocol)
 
 
 def build_mnist_protocol(
@@ -1021,7 +1010,7 @@ def protocol_signature(protocol: dict[str, Any]) -> dict[str, Any]:
     geometry = protocol.get("geometry", {})
     split = protocol.get("split", {})
     extractor = protocol.get("extractor", {})
-    return _json_safe(
+    return json_safe(
         {
             "protocol_name": protocol.get("protocol_name"),
             "dataset": protocol.get("dataset"),
@@ -1498,15 +1487,183 @@ def discover_geometry_summaries(
     return summaries
 
 
-def select_geometry_summary(summaries: list[dict[str, Any]]) -> dict[str, Any] | None:
-    """Pick the deterministic geometry summary for planning."""
+def _json_object_or_empty(path: Path) -> dict[str, Any]:
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:  # noqa: BLE001 - unreadable run metadata is simply skipped
+        return {}
+    return payload if isinstance(payload, dict) else {}
+
+
+def _geometry_id_from_docs(
+    manifest: dict[str, Any],
+    config_doc: dict[str, Any],
+    metrics: dict[str, Any] | None = None,
+) -> str | None:
+    inner = (
+        config_doc.get("config") if isinstance(config_doc.get("config"), dict) else {}
+    )
+    candidates = [
+        manifest.get("geometry_id"),
+        inner.get("geometry_id"),
+        config_doc.get("geometry_id"),
+    ]
+    if metrics:
+        candidates.append(metrics.get("geometry_id"))
+        memory = metrics.get("memory")
+        if isinstance(memory, dict):
+            candidates.append(memory.get("geometry_id"))
+    for value in candidates:
+        if value is not None and str(value) not in ("", "None"):
+            return str(value)
+    return None
+
+
+def _pair_from_geometry_path(path: Path) -> tuple[int, int] | None:
+    dim = seed = None
+    for part in path.parts:
+        if part.startswith("D_") and part[2:].isdigit():
+            dim = int(part[2:])
+        elif part.startswith("seed_") and part[5:].isdigit():
+            seed = int(part[5:])
+    if dim is None or seed is None:
+        return None
+    return dim, seed
+
+
+def collect_referenced_geometry_ids(
+    output_root: Path | str, dataset: str
+) -> dict[tuple[int, int], dict[str, int]]:
+    """Count geometry IDs referenced by existing flow/sample/evaluation runs.
+
+    The scan is strictly read-only and tolerates partial or corrupt run
+    directories so reports and summaries can localize bad runs elsewhere.
+    """
+    root = Path(output_root)
+    normalized_dataset = str(dataset).lower()
+    references: dict[tuple[int, int], dict[str, int]] = {}
+
+    def _record(
+        path: Path,
+        manifest: dict[str, Any],
+        config_doc: dict[str, Any],
+        metrics: dict[str, Any] | None = None,
+    ) -> None:
+        geometry_id = _geometry_id_from_docs(manifest, config_doc, metrics)
+        if geometry_id is None:
+            return
+        pair = _pair_from_geometry_path(path)
+        if pair is None:
+            dim_raw = manifest.get("D", manifest.get("latent_dim"))
+            seed_raw = manifest.get("seed")
+            if dim_raw is None or seed_raw is None:
+                return
+            try:
+                pair = (int(dim_raw), int(seed_raw))
+            except (TypeError, ValueError):
+                return
+        bucket = references.setdefault(pair, {})
+        bucket[geometry_id] = bucket.get(geometry_id, 0) + 1
+
+    # Flows (NID flows bind geometry explicitly).
+    flow_root = root / "flows" / normalized_dataset
+    if flow_root.is_dir():
+        for run_dir in sorted(
+            path for path in flow_root.glob("D_*/seed_*/*") if path.is_dir()
+        ):
+            manifest = _json_object_or_empty(run_dir / "manifest.json")
+            config_doc = _json_object_or_empty(run_dir / "config.json")
+            _record(run_dir, manifest, config_doc)
+
+    # Samples (geometry groups bind a geometry run in manifest/config).
+    sample_root = root / "samples" / normalized_dataset
+    if sample_root.is_dir():
+        run_dirs: set[Path] = set()
+        for name in ("manifest.json", "config.json"):
+            for path in sample_root.rglob(name):
+                run_dirs.add(path.parent)
+        for run_dir in sorted(run_dirs):
+            manifest = _json_object_or_empty(run_dir / "manifest.json")
+            config_doc = _json_object_or_empty(run_dir / "config.json")
+            _record(run_dir, manifest, config_doc)
+
+    # Evaluations (manifests/metrics propagate sample geometry lineage).
+    eval_root = root / "evaluation" / normalized_dataset
+    if eval_root.is_dir():
+        for run_dir in sorted(
+            path for path in eval_root.glob("D_*/seed_*/*") if path.is_dir()
+        ):
+            manifest = _json_object_or_empty(run_dir / "manifest.json")
+            config_doc = _json_object_or_empty(run_dir / "config.json")
+            metrics = _json_object_or_empty(run_dir / "metrics.json")
+            _record(run_dir, manifest, config_doc, metrics)
+    return references
+
+
+def select_geometry_summary(
+    summaries: list[dict[str, Any]],
+    *,
+    referenced_ids: Any = None,
+    codec_id: str | None = None,
+    normalization_id: str | None = None,
+    split_id: str | None = None,
+) -> dict[str, Any] | None:
+    """Pick the deterministic geometry summary, preferring referenced runs.
+
+    When ``referenced_ids`` (an iterable of IDs or a mapping of ID -> run count)
+    is supplied, geometry runs actually referenced by existing flow/sample/
+    evaluation artifacts are preferred.  Codec/normalization/split binding
+    filters are applied to disambiguate candidate summaries.
+    """
     if not summaries:
         return None
+    if referenced_ids is None:
+        ref_set: set[str] = set()
+    elif isinstance(referenced_ids, dict):
+        ref_set = {
+            str(key)
+            for key, count in referenced_ids.items()
+            if count is not None and count != 0
+        }
+    else:
+        ref_set = {str(item) for item in referenced_ids if item is not None}
+
+    def _binding_ok(entry: dict[str, Any]) -> bool:
+        for key, expected in (
+            ("codec_id", codec_id),
+            ("normalization_id", normalization_id),
+            ("split_id", split_id),
+        ):
+            if expected is None:
+                continue
+            actual = entry.get(key)
+            if actual is not None and str(actual) != str(expected):
+                return False
+        return True
+
+    candidates = list(summaries)
+    if ref_set:
+        referenced = [
+            entry
+            for entry in candidates
+            if str(entry.get("geometry_id") or "") in ref_set
+        ]
+        if referenced:
+            bound = [entry for entry in referenced if _binding_ok(entry)]
+            candidates = bound or referenced
+        else:
+            bound = [entry for entry in candidates if _binding_ok(entry)]
+            if bound:
+                candidates = bound
+    else:
+        bound = [entry for entry in candidates if _binding_ok(entry)]
+        if bound:
+            candidates = bound
     for target in ("ok", "not_evaluable", "failed", "invalid"):
-        matches = [entry for entry in summaries if entry["status"] == target]
+        matches = [entry for entry in candidates if entry.get("status") == target]
         if matches:
-            return min(matches, key=lambda entry: entry["geometry_id"])
-    return min(summaries, key=lambda entry: entry["geometry_id"])
+            return min(matches, key=lambda entry: str(entry.get("geometry_id") or ""))
+    return min(candidates, key=lambda entry: str(entry.get("geometry_id") or ""))
 
 
 # ---------------------------------------------------------------------------
@@ -2235,6 +2392,7 @@ __all__ = [
     "build_full_plan",
     "build_mnist_full_plan",
     "build_mnist_protocol",
+    "collect_referenced_geometry_ids",
     "discover_geometry_summaries",
     "ensure_cifar10_protocol",
     "ensure_mnist_protocol",

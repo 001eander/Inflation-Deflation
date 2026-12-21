@@ -51,7 +51,6 @@ from image_generation.features import (
     load_extractor,
     load_inception_extractor,
     prepare_inception_extractor,
-    save_fake_rgb_extractor,
 )
 from image_generation.flows import default_flow_id
 from image_generation.metrics import distribution_metrics
@@ -59,6 +58,11 @@ from image_generation.sampling import (
     make_base_batch_id,
     make_sample_artifact_id,
     make_y_batch_id,
+)
+from tests.image_generation._fake_extractor import (
+    fake_extractor_dispatch,
+    load_fake_extractor,
+    save_fake_rgb_extractor,
 )
 
 
@@ -1008,7 +1012,7 @@ class FakeRgbExtractorTest(unittest.TestCase):
             self.assertEqual(
                 metadata["weights_sha256"], sha256_file(directory / "weights.pt")
             )
-            loaded = load_extractor(
+            loaded = load_fake_extractor(
                 directory,
                 device="cpu",
                 expected_extractor_id="fake_rgb_v1",
@@ -1027,9 +1031,26 @@ class FakeRgbExtractorTest(unittest.TestCase):
             with self.assertRaises(ExtractorError):
                 loaded.extract(bad)
             with self.assertRaises(ExtractorError):
-                load_extractor(directory, expected_dataset="mnist")
+                load_fake_extractor(directory, expected_dataset="mnist")
             with self.assertRaises(ExtractorError):
-                load_extractor(directory, expected_extractor_id="other")
+                load_fake_extractor(directory, expected_extractor_id="other")
+            # Production load_extractor never accepts test-only fake metadata.
+            with self.assertRaises(ExtractorError) as raised:
+                load_extractor(
+                    directory,
+                    expected_extractor_id="fake_rgb_v1",
+                    expected_dataset="cifar10",
+                )
+            self.assertIn("unsupported extractor_type", str(raised.exception))
+            import image_generation.features as features_module
+
+            for removed in (
+                "FAKE_RGB_EXTRACTOR_ID",
+                "FAKE_RGB_EXTRACTOR_FORMAT",
+                "LoadedFakeRGBExtractor",
+                "save_fake_rgb_extractor",
+            ):
+                self.assertFalse(hasattr(features_module, removed), msg=removed)
 
 
 class CifarPilotCliTest(unittest.TestCase):
@@ -1047,6 +1068,8 @@ class CifarPilotCliTest(unittest.TestCase):
         cls.n_samples = 4
         cls.sample_seed = 3
         _write_synthetic_cifar10(cls.data_root, n_train=60, n_test=10, seed=11)
+        cls._fake_dispatch = fake_extractor_dispatch()
+        cls._fake_dispatch.__enter__()
         cls.fake_extractor_dir = cls.tmp / "fake_rgb_v1"
         cls.fake_meta = save_fake_rgb_extractor(
             cls.fake_extractor_dir,
@@ -1144,6 +1167,7 @@ class CifarPilotCliTest(unittest.TestCase):
 
     @classmethod
     def tearDownClass(cls):
+        cls._fake_dispatch.__exit__(None, None, None)
         cls._tmp.cleanup()
 
     def _sample_dir(

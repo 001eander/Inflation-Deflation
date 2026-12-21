@@ -18,7 +18,6 @@ weight failures are localized to the geometry run directory and fail non-zero.
 from __future__ import annotations
 
 import argparse
-import json
 import time
 from pathlib import Path
 from typing import Any
@@ -38,6 +37,7 @@ from image_generation.artifacts import (
 )
 from image_generation.common import (
     atomic_save_npz,
+    is_completed_run,
     resolve_device,
 )
 from image_generation.geometry import ROUNDING_RULES
@@ -223,17 +223,6 @@ def _build_config(
     return config
 
 
-def _is_completed_run(run_dir: Path) -> bool:
-    manifest_path = run_dir / "manifest.json"
-    if not manifest_path.is_file():
-        return False
-    try:
-        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    except Exception:  # noqa: BLE001
-        return False
-    return manifest.get("status") in {STATUS_OK, STATUS_NOT_EVALUABLE}
-
-
 def _reliability_rows(result: Any) -> list[dict[str, Any]]:
     def _row(
         scope: str, summary: dict[str, Any], not_evaluable: bool
@@ -361,7 +350,13 @@ def _handle_geometry(args: argparse.Namespace) -> int:
     config["geometry_id"] = geometry_id
     run_dir = layout.geometry_dir(dataset_name, latent_dim, seed, geometry_id)
 
-    if run_dir.exists() and _is_completed_run(run_dir) and not args.force:
+    if (
+        run_dir.exists()
+        and is_completed_run(
+            run_dir, allowed_statuses=(STATUS_OK, STATUS_NOT_EVALUABLE)
+        )
+        and not args.force
+    ):
         if args.skip_existing:
             report = verify_run(run_dir)
             if not report["ok"]:

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import json
 import time
 from pathlib import Path
 from typing import Any
@@ -35,6 +34,8 @@ from image_generation.codec import (
 from image_generation.common import (
     atomic_save_npy,
     atomic_write_bytes,
+    format_problems,
+    is_completed_run,
     resolve_device,
 )
 from image_generation.data import (
@@ -65,31 +66,6 @@ def _parse_hidden_dims(text: str) -> tuple[int, ...]:
     return tuple(dims)
 
 
-def _is_completed_run(run_dir: Path) -> bool:
-    manifest_path = run_dir / "manifest.json"
-    if not manifest_path.is_file():
-        return False
-    try:
-        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    except Exception:  # noqa: BLE001 - corrupt manifest is not a completed run
-        return False
-    return manifest.get("status") == "ok"
-
-
-def _format_problems(problems: list[dict[str, Any]]) -> str:
-    rendered = []
-    for problem in problems:
-        kind = problem.get("kind", "problem")
-        detail = (
-            problem.get("path")
-            or problem.get("file")
-            or problem.get("artifact_id")
-            or ""
-        )
-        rendered.append(f"{kind}:{detail}" if detail else str(kind))
-    return "; ".join(rendered) if rendered else "unknown"  # pragma: no cover
-
-
 def _handle_train_codec(args: argparse.Namespace) -> int:
     hidden_dims = _parse_hidden_dims(args.hidden_dims)
     dataset_name = str(args.dataset).lower()
@@ -102,12 +78,12 @@ def _handle_train_codec(args: argparse.Namespace) -> int:
     run_id = f"codec_{dataset_name}_D{args.latent_dim}_seed{args.seed}"
     load_path_text = str(args.load_codec) if args.load_codec else None
 
-    if args.skip_existing and not args.force and _is_completed_run(run_dir):
+    if args.skip_existing and not args.force and is_completed_run(run_dir):
         report = verify_run(run_dir)
         if not report["ok"]:
             raise CodecError(
                 f"existing codec run {run_dir} has invalid artifacts: "
-                f"{_format_problems(report['problems'])}"
+                f"{format_problems(report['problems'])}"
             )
         print(f"skipping existing completed codec run: {run_dir}")
         return 0

@@ -26,7 +26,6 @@ from image_generation.features import (
     DEFAULT_INCEPTION_WEIGHTS_PATH,
     INCEPTION_FEATURE_DIM,
     INCEPTION_WEIGHTS_SHA256,
-    save_fake_rgb_extractor,
     validate_inception_weights,
 )
 from image_generation.flows import default_flow_id
@@ -50,6 +49,10 @@ from image_generation.sampling import (
     make_y_batch_id,
 )
 from tests.image_generation._f_fixture import write_geometry_run
+from tests.image_generation._fake_extractor import (
+    fake_extractor_dispatch,
+    save_fake_rgb_extractor,
+)
 from tests.image_generation._helpers import run_main
 
 
@@ -160,6 +163,8 @@ class CifarFullOrchestrationTest(unittest.TestCase):
         cls.logs_root = cls.tmp / "logs"
         cls.analysis_root = cls.tmp / "analysis"
         _write_synthetic_cifar10(cls.data_root, n_train=60, n_test=10, seed=11)
+        cls._fake_dispatch = fake_extractor_dispatch()
+        cls._fake_dispatch.__enter__()
         cls.fake_extractor_dir = cls.tmp / "fake_rgb_v1"
         cls.fake_meta = save_fake_rgb_extractor(
             cls.fake_extractor_dir,
@@ -239,6 +244,7 @@ class CifarFullOrchestrationTest(unittest.TestCase):
 
     @classmethod
     def tearDownClass(cls) -> None:
+        cls._fake_dispatch.__exit__(None, None, None)
         cls._tmp.cleanup()
 
     @classmethod
@@ -558,6 +564,8 @@ class CifarFullOrchestrationTest(unittest.TestCase):
         self.assertEqual(len(eval_dirs), len(expected_sample_dirs))
         eval_sample_dirs = set()
         memory_checked = 0
+        cache_status_counts: dict[str, int] = {}
+        cache_dirs: set[str] = set()
         for eval_dir in eval_dirs:
             report = verify_run(eval_dir)
             self.assertTrue(report["ok"], msg=f"{eval_dir}: {report['problems']}")
@@ -601,6 +609,15 @@ class CifarFullOrchestrationTest(unittest.TestCase):
             self.assertIn("case_ids", group_doc["memory"])
             self.assertIn("ks_statistic", group_doc)
             self.assertGreaterEqual(metrics["timings"]["memory_s"], 0.0)
+            reference_cache = memory["reference_cache"]
+            cache_status = reference_cache["cache_status"]
+            self.assertIn(cache_status, ("created", "rebuilt", "hit"))
+            cache_status_counts[cache_status] = (
+                cache_status_counts.get(cache_status, 0) + 1
+            )
+            cache_dirs.add(reference_cache["cache_dir"])
+            self.assertTrue(Path(reference_cache["cache_dir"]).is_dir())
+            self.assertTrue(reference_cache["heldout_distances_sha256"])
             for rel_name in (
                 "memory.json",
                 "memory_distances.npz",
@@ -627,6 +644,9 @@ class CifarFullOrchestrationTest(unittest.TestCase):
             memory_checked += 1
             eval_sample_dirs.add(str(metrics["sample_run_dir"]))
         self.assertEqual(memory_checked, 14)
+        self.assertEqual(len(cache_dirs), 1)
+        self.assertEqual(cache_status_counts.get("created", 0), 1)
+        self.assertEqual(cache_status_counts.get("hit", 0), 13)
         self.assertEqual(eval_sample_dirs, {str(path) for path in sample_dirs})
 
         manifest_rows = read_manifest_tsv(
@@ -1336,10 +1356,22 @@ class CifarFullLsfScriptTest(unittest.TestCase):
         self.assertIn("cifar10_full", content)
         for excluded in ("gpu09", "gpu10", "gpu14", "gpu15", "gpu16", "gpu17", "gpu18"):
             self.assertIn(excluded, content)
-        syntax = subprocess.run(
-            ["bash", "-n", str(script)], capture_output=True, text=True, check=False
+        helper = (
+            repo_root / "scripts" / "image_generation" / "full_experiment_common.sh"
         )
-        self.assertEqual(syntax.returncode, 0, msg=syntax.stderr)
+        self.assertTrue(helper.is_file())
+        self.assertIn("full_experiment_common.sh", content)
+        helper_content = helper.read_text(encoding="utf-8")
+        self.assertIn("w${worker_index}.log", helper_content)
+        self.assertNotIn("_cifar10_full.log", helper_content)
+        for syntax_script in (script, helper):
+            syntax = subprocess.run(
+                ["bash", "-n", str(syntax_script)],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(syntax.returncode, 0, msg=syntax.stderr)
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             env = {
@@ -1378,6 +1410,35 @@ class CifarFullLsfScriptTest(unittest.TestCase):
             self.assertFalse((root / "out").exists())
             self.assertFalse((root / "analysis").exists())
             self.assertFalse((root / "logs").exists())
+
+            fake_repo = root / "fake_repo"
+            fake_repo.mkdir()
+            run_env = {
+                **env,
+                "REPO_ROOT": str(fake_repo),
+                "LSB_JOBNAME": "cifar_script_test",
+                "LSB_JOBID": "5252",
+                "RUN_CHECK": "0",
+            }
+            run = subprocess.run(
+                [
+                    "bash",
+                    str(script),
+                    "--worker-index",
+                    "0",
+                    "--worker-count",
+                    "1",
+                ],
+                capture_output=True,
+                text=True,
+                env=run_env,
+                cwd=str(repo_root),
+                check=False,
+            )
+            self.assertEqual(run.returncode, 0, msg=run.stderr + run.stdout)
+            job_log_dir = root / "logs" / "cifar_script_test_5252"
+            self.assertTrue((job_log_dir / "w0.log").is_file())
+            self.assertFalse((job_log_dir / "w0_cifar10_full.log").exists())
 
 
 class CifarFullProtocolTest(unittest.TestCase):

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import json
 import time
 from pathlib import Path
 from typing import Any
@@ -17,7 +16,11 @@ from image_generation.artifacts import (
     RunContext,
     verify_run,
 )
-from image_generation.common import resolve_device
+from image_generation.common import (
+    format_problems,
+    is_completed_run,
+    resolve_device,
+)
 from image_generation.data import (
     DEFAULT_DATA_ROOT,
     SPLIT_SEED,
@@ -48,31 +51,6 @@ from image_generation.features import (
 )
 
 
-def _is_completed_run(run_dir: Path) -> bool:
-    manifest_path = run_dir / "manifest.json"
-    if not manifest_path.is_file():
-        return False
-    try:
-        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    except Exception:  # noqa: BLE001 - corrupt manifest is not a completed run
-        return False
-    return manifest.get("status") == "ok"
-
-
-def _format_problems(problems: list[dict[str, Any]]) -> str:
-    rendered = []
-    for problem in problems:
-        kind = problem.get("kind", "problem")
-        detail = (
-            problem.get("path")
-            or problem.get("file")
-            or problem.get("artifact_id")
-            or ""
-        )
-        rendered.append(f"{kind}:{detail}" if detail else str(kind))
-    return "; ".join(rendered) if rendered else "unknown"  # pragma: no cover
-
-
 def _validate_extractor_id(extractor_id: str) -> str:
     token = str(extractor_id)
     if not token or token in {".", ".."} or "/" in token or "\\" in token:
@@ -91,12 +69,12 @@ def _handle_prepare_cifar10_extractor(args: argparse.Namespace) -> int:
     run_dir = layout.extractor_dir(extractor_id)
     run_id = extractor_id
 
-    if args.skip_existing and not args.force and _is_completed_run(run_dir):
+    if args.skip_existing and not args.force and is_completed_run(run_dir):
         report = verify_run(run_dir)
         if not report["ok"]:
             raise ExtractorError(
                 f"existing extractor run {run_dir} has invalid artifacts: "
-                f"{_format_problems(report['problems'])}"
+                f"{format_problems(report['problems'])}"
             )
         print(f"skipping existing completed extractor run: {run_dir}")
         return 0
@@ -222,12 +200,12 @@ def _handle_prepare_extractor(args: argparse.Namespace) -> int:
     run_dir = layout.extractor_dir(extractor_id)
     run_id = extractor_id
 
-    if args.skip_existing and not args.force and _is_completed_run(run_dir):
+    if args.skip_existing and not args.force and is_completed_run(run_dir):
         report = verify_run(run_dir)
         if not report["ok"]:
             raise ExtractorError(
                 f"existing extractor run {run_dir} has invalid artifacts: "
-                f"{_format_problems(report['problems'])}"
+                f"{format_problems(report['problems'])}"
             )
         print(f"skipping existing completed extractor run: {run_dir}")
         return 0
