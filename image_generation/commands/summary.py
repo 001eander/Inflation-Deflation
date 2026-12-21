@@ -10,26 +10,31 @@ from image_generation.experiments import default_report_tag, summarize_pilot
 from image_generation.flows import normalize_dataset_name
 from image_generation.full_summary import (
     default_full_report_tag,
-    summarize_mnist_full,
+    summarize_full,
 )
-from image_generation.protocol import PRESET_MNIST_FULL
+from image_generation.protocol import PRESET_CIFAR10_FULL, PRESET_MNIST_FULL
 
 
 def _handle_summary(args: argparse.Namespace) -> int:
-    if getattr(args, "preset", "mnist-pilot") == PRESET_MNIST_FULL:
-        summary = summarize_mnist_full(
+    preset = getattr(args, "preset", "mnist-pilot")
+    if preset in (PRESET_MNIST_FULL, PRESET_CIFAR10_FULL):
+        dataset = "cifar10" if preset == PRESET_CIFAR10_FULL else "mnist"
+        summary = summarize_full(
             Path(args.output_root),
             Path(args.analysis_root),
+            dataset=dataset,
             protocol_path=args.protocol,
             split=str(args.split),
             report_tag=args.report_tag,
             png_max_images=int(args.png_max_images),
         )
-        tag = args.report_tag or default_full_report_tag("mnist", str(args.split))
+        tag = args.report_tag or default_full_report_tag(
+            summary.get("dataset", dataset), str(args.split)
+        )
         report_dir = Path(args.analysis_root) / tag
         status = "ok" if not summary.get("anomalies") else "incomplete"
         print(
-            f"summary {tag} preset=mnist-full status={status} "
+            f"summary {tag} preset={preset} status={status} "
             f"rows={len(summary['rows'])} anomalies={len(summary['anomalies'])} "
             f"not_evaluable={len(summary.get('not_evaluable', []))} "
             f"report_dir={report_dir}"
@@ -61,13 +66,13 @@ def register(subparsers: argparse._SubParsersAction) -> None:
     parser = subparsers.add_parser(
         "summary",
         help=(
-            "Read-only summary of pilot or mnist-full outputs "
+            "Read-only summary of pilot or full outputs "
             "(no training, no output-tree writes)"
         ),
     )
     parser.add_argument(
         "--preset",
-        choices=("mnist-pilot", PRESET_MNIST_FULL),
+        choices=("mnist-pilot", PRESET_MNIST_FULL, PRESET_CIFAR10_FULL),
         default="mnist-pilot",
     )
     parser.add_argument("--dataset", choices=("mnist", "cifar10"), default="mnist")

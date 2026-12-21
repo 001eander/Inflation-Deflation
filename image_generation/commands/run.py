@@ -13,8 +13,10 @@ from image_generation.data import DEFAULT_DATA_ROOT, SPLIT_SEED, VAL_FRACTION
 from image_generation.experiments import (
     CIFAR10_PILOT_VARIANCES,
     MNIST_PILOT_VARIANCES,
+    PRESET_CIFAR10_FULL,
     PRESET_CIFAR10_PILOT,
     PRESET_MNIST_PILOT,
+    run_cifar10_full,
     run_cifar10_pilot,
     run_mnist_full,
     run_mnist_pilot,
@@ -25,12 +27,17 @@ from image_generation.protocol import PRESET_MNIST_FULL
 def _handle_run(args: argparse.Namespace) -> int:
     options = vars(args)
     preset = str(options["preset"])
-    if preset == PRESET_MNIST_FULL:
-        options["dataset"] = options.get("dataset") or "mnist"
+    if preset in (PRESET_MNIST_FULL, PRESET_CIFAR10_FULL):
+        dataset = "cifar10" if preset == PRESET_CIFAR10_FULL else "mnist"
+        options["dataset"] = options.get("dataset") or dataset
         if options.get("epochs") is not None:
             for key in ("extractor_epochs", "codec_epochs", "flow_epochs"):
                 options[key] = int(options["epochs"])
-        result = run_mnist_full(options)
+        result = (
+            run_cifar10_full(options)
+            if preset == PRESET_CIFAR10_FULL
+            else run_mnist_full(options)
+        )
         summary = result["summary"]
         status = "ok" if result["exit_code"] == 0 else "failed"
         if result.get("dry_run"):
@@ -48,7 +55,7 @@ def _handle_run(args: argparse.Namespace) -> int:
         if result.get("test_summary") is not None:
             test_summary = result["test_summary"]
             print(
-                "run mnist-full test status="
+                f"run {preset} test status="
                 f"{'ok' if not test_summary.get('anomalies') else 'failed'} "
                 f"rows={len(test_summary['rows'])} "
                 f"anomalies={len(test_summary['anomalies'])} "
@@ -94,12 +101,17 @@ def register(subparsers: argparse._SubParsersAction) -> None:
         "run",
         help=(
             "Run a preset (extractor, codec, flows, samples, evaluation, "
-            "summary) for mnist-pilot, cifar10-pilot or mnist-full"
+            "summary) for mnist-pilot, cifar10-pilot, mnist-full or cifar10-full"
         ),
     )
     parser.add_argument(
         "--preset",
-        choices=(PRESET_MNIST_PILOT, PRESET_CIFAR10_PILOT, PRESET_MNIST_FULL),
+        choices=(
+            PRESET_MNIST_PILOT,
+            PRESET_CIFAR10_PILOT,
+            PRESET_MNIST_FULL,
+            PRESET_CIFAR10_FULL,
+        ),
         default=PRESET_MNIST_PILOT,
     )
     parser.add_argument("--dataset", choices=("mnist", "cifar10"), default=None)
@@ -223,19 +235,37 @@ def register(subparsers: argparse._SubParsersAction) -> None:
         action=argparse.BooleanOptionalAction,
         default=None,
         help=(
-            "mnist-full: enable per-run training-memory diagnostics in evaluate "
-            "(default: off for the full matrix)"
+            "full presets: enable per-run training-memory diagnostics in evaluate "
+            "(default: off for mnist-full, on for cifar10-full)"
         ),
+    )
+    parser.add_argument(
+        "--memory-quantile",
+        type=float,
+        default=None,
+        help="full presets: held-out quantile threshold for memory cases",
+    )
+    parser.add_argument(
+        "--memory-max-cases",
+        type=int,
+        default=None,
+        help="full presets: maximum reported memory cases per evaluation",
+    )
+    parser.add_argument(
+        "--memory-train-samples",
+        type=int,
+        default=None,
+        help="full presets: optional train-library subset for memory checks",
     )
     parser.add_argument(
         "--skip-summary",
         action="store_true",
-        help="mnist-full: skip automatic read-only summary after the run",
+        help="full presets: skip automatic read-only summary after the run",
     )
     parser.add_argument(
         "--dry-run",
         action="store_true",
-        help="mnist-full: print planned commands without training or writing",
+        help="full presets: print planned commands without training or writing",
     )
     parser.add_argument(
         "--worker-index",

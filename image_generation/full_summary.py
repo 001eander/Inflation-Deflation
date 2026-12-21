@@ -27,14 +27,19 @@ from .artifacts import (
 from .common import (
     atomic_write_json,
     format_float,
+    sha256_file,
 )
 from .metrics import MetricError, validate_metric_values
 from .protocol import (
     METRIC_ALIASES,
     METRIC_FIELDS,
     NLL_POLICY,
+    PRESET_CIFAR10_FULL,
+    PRESET_MNIST_FULL,
     PROTOCOL_NAME,
-    build_mnist_full_plan,
+    PROTOCOL_NAME_CIFAR10_FULL,
+    build_cifar10_protocol,
+    build_full_plan,
     build_mnist_protocol,
     discover_geometry_summaries,
     load_protocol,
@@ -96,6 +101,8 @@ ROW_CSV_COLUMNS: tuple[str, ...] = (
     "group",
     "alpha",
     "flow_id",
+    "flow_model_id",
+    "flow_training_config_hash",
     "flow_match_mode",
     "y_batch_id",
     "base_batch_id",
@@ -124,6 +131,11 @@ ROW_CSV_COLUMNS: tuple[str, ...] = (
     "geometry_reason",
     "neighborhood_id",
     "geometry_comparison_evaluable",
+    "n_bank",
+    "bank_bytes",
+    "bank_file_bytes",
+    "index_bytes",
+    "index_file_bytes",
     "fallback_count",
     "fallback_fraction",
     "fallback_counts",
@@ -142,7 +154,18 @@ ROW_CSV_COLUMNS: tuple[str, ...] = (
     "nll_per_dim",
     "extractor_id",
     "extractor_version",
+    "extractor_weights_sha256",
+    "extractor_weights_path",
     "extractor_preprocessing",
+    "memory_check",
+    "memory_flagged_count",
+    "memory_flagged_fraction",
+    "memory_threshold_distance",
+    "memory_extreme_threshold_distance",
+    "memory_ks_statistic",
+    "memory_median_ratio",
+    "memory_case_ids",
+    "library_verification_ok",
     "codec_id",
     "codec_weights_hash",
     "flow_weights_hash",
@@ -228,6 +251,13 @@ RESOURCE_CSV_COLUMNS: tuple[str, ...] = (
     "twonn_s",
     "encode_s",
     "normalize_s",
+    "n_bank",
+    "bank_bytes",
+    "bank_file_bytes",
+    "index_bytes",
+    "index_file_bytes",
+    "latent_bank_path",
+    "latent_index_path",
     "host",
     "gpu",
     "worker",
@@ -246,6 +276,58 @@ CODEC_RECONSTRUCTION_COLUMNS: tuple[str, ...] = (
     "max_abs_error",
     "psnr_db",
     "finite",
+)
+
+MEMORY_CSV_COLUMNS: tuple[str, ...] = (
+    "D",
+    "seed",
+    "split",
+    "variance",
+    "match_mode",
+    "group",
+    "alpha",
+    "flow_id",
+    "memory_group",
+    "memory_check",
+    "n_train_library",
+    "n_heldout",
+    "quantile",
+    "threshold_distance",
+    "extreme_threshold_distance",
+    "flagged_count",
+    "flagged_fraction",
+    "generated_median_distance",
+    "heldout_median_distance",
+    "ks_statistic",
+    "median_ratio",
+    "case_ids",
+    "cases_json",
+    "sample_run_id",
+    "evaluation_run_id",
+    "run_dir",
+    "memory_files_json",
+)
+
+LIBRARY_CSV_COLUMNS: tuple[str, ...] = (
+    "D",
+    "seed",
+    "geometry_id",
+    "sample_run_id",
+    "evaluation_run_id",
+    "run_dir",
+    "feature_library_ok",
+    "feature_subset_of_train",
+    "feature_val_overlap",
+    "feature_test_overlap",
+    "feature_n_ids",
+    "feature_ids_sha256",
+    "geometry_library_ok",
+    "geometry_applicable",
+    "geometry_subset_of_train",
+    "geometry_val_overlap",
+    "geometry_test_overlap",
+    "geometry_n_ids",
+    "geometry_ids_sha256",
 )
 
 
@@ -1109,15 +1191,23 @@ def _resolve_summary_protocol(
     *,
     protocol: dict[str, Any] | None,
     protocol_path: Path | str | None,
+    dataset: str = "mnist",
 ) -> tuple[dict[str, Any], str]:
     if protocol is not None:
         return validate_protocol(protocol), "argument"
     if protocol_path is not None:
         return load_protocol(protocol_path), str(protocol_path)
-    default_path = layout.protocol_path(PROTOCOL_NAME)
+    normalized = str(dataset).lower()
+    if normalized in ("cifar10", "cifar-10"):
+        protocol_name = PROTOCOL_NAME_CIFAR10_FULL
+        builder = build_cifar10_protocol
+    else:
+        protocol_name = PROTOCOL_NAME
+        builder = build_mnist_protocol
+    default_path = layout.protocol_path(protocol_name)
     if default_path.is_file():
         return load_protocol(default_path), str(default_path)
-    return build_mnist_protocol(), "protocol_default_fallback"
+    return builder(), "protocol_default_fallback"
 
 
 def _runtime_roots(protocol: dict[str, Any], layout: Layout) -> dict[str, Path | None]:
@@ -1146,6 +1236,7 @@ def _scan_geometry(
     protocol: dict[str, Any],
     pairs: list[tuple[int, int]],
     *,
+    dataset: str,
     geometry_override: Path | None,
     anomalies: list[dict[str, Any]],
     not_evaluable: list[dict[str, Any]],
@@ -1154,12 +1245,12 @@ def _scan_geometry(
     geometry_by_pair: dict[tuple[int, int], dict[str, Any]] = {}
     for dim, seed in pairs:
         summaries = discover_geometry_summaries(
-            layout, dataset="mnist", dim=dim, seed=seed
+            layout, dataset=dataset, dim=dim, seed=seed
         )
         if not summaries and geometry_override is not None:
             summary = read_geometry_summary(
                 geometry_override,
-                dataset="mnist",
+                dataset=dataset,
                 dim=dim,
                 seed=seed,
                 verify=True,
@@ -1171,7 +1262,7 @@ def _scan_geometry(
             for summary in summaries:
                 verified = read_geometry_summary(
                     Path(summary["geometry_dir"]),
-                    dataset="mnist",
+                    dataset=dataset,
                     dim=dim,
                     seed=seed,
                     verify=True,
@@ -1219,11 +1310,11 @@ def _scan_geometry(
             missing_path = (
                 layout.root
                 / "geometry"
-                / "mnist"
+                / dataset
                 / f"D_{int(dim)}"
                 / f"seed_{int(seed)}"
             )
-            missing_id = f"geometry_mnist_D{dim}_seed{seed}"
+            missing_id = f"geometry_{dataset}_D{dim}_seed{seed}"
             _add_anomaly(
                 anomalies,
                 "missing_geometry",
@@ -1245,6 +1336,11 @@ def _scan_geometry(
                 "rounding_rule": None,
                 "k_values": None,
                 "reference_k": None,
+                "n_bank": None,
+                "bank_bytes": None,
+                "bank_file_bytes": None,
+                "index_bytes": None,
+                "index_file_bytes": None,
                 "evaluable": False,
                 "problems": [],
             }
@@ -1257,6 +1353,7 @@ def _scan_codecs_and_extractor(
     protocol: dict[str, Any],
     pairs: list[tuple[int, int]],
     *,
+    dataset: str,
     inspector: _RunInspector,
     anomalies: list[dict[str, Any]],
     roots: dict[str, Path | None],
@@ -1267,7 +1364,7 @@ def _scan_codecs_and_extractor(
         if roots["codec_dir"] is not None and roots["codec_dir"].is_dir():
             codec_dir = roots["codec_dir"]
         else:
-            codec_dir = layout.codec_dir("mnist", dim, seed)
+            codec_dir = layout.codec_dir(dataset, dim, seed)
         rec = inspector.inspect(codec_dir)
         _notify_issue(
             anomalies,
@@ -1275,7 +1372,7 @@ def _scan_codecs_and_extractor(
             stage="codec",
             expected_run_id=str(
                 rec.get("manifest", {}).get("run_id")
-                or f"codec_mnist_D{dim}_seed{seed}"
+                or f"codec_{dataset}_D{dim}_seed{seed}"
             ),
             missing_kind="missing_codec",
             failed_kind="failed_codec",
@@ -1321,25 +1418,123 @@ def _scan_codecs_and_extractor(
                     }
                 )
     extractor_id = str(protocol["extractor"]["id"])
-    if roots["extractor_dir"] is not None and roots["extractor_dir"].is_dir():
+    extractor_override = (
+        roots["extractor_dir"] is not None and roots["extractor_dir"].is_dir()
+    )
+    if extractor_override:
         extractor_dir = roots["extractor_dir"]
     else:
         extractor_dir = layout.extractor_dir(extractor_id)
     extractor_rec = inspector.inspect(extractor_dir)
-    _notify_issue(
-        anomalies,
-        extractor_rec,
-        stage="extractor",
-        expected_run_id=str(
-            extractor_rec.get("manifest", {}).get("run_id") or extractor_id
-        ),
-        missing_kind="missing_extractor",
-        failed_kind="failed_extractor",
+    extractor_meta, _meta_error = _read_json_dict(extractor_dir / "meta.json")
+    if (
+        extractor_override
+        and extractor_rec.get("status") == "missing"
+        and extractor_meta
+    ):
+        weights_path_raw = extractor_meta.get("weights_path")
+        expected_sha = extractor_meta.get("weights_sha256")
+        weights_ok = False
+        weights_reason = ""
+        if not weights_path_raw:
+            weights_reason = "extractor meta missing weights_path"
+        else:
+            weights_file = Path(str(weights_path_raw)).expanduser()
+            if not weights_file.is_file():
+                weights_reason = f"missing extractor weights: {weights_file}"
+            else:
+                try:
+                    actual_sha = sha256_file(weights_file)
+                    expected_text = None if expected_sha is None else str(expected_sha)
+                    if expected_text and actual_sha != expected_text:
+                        weights_reason = (
+                            f"extractor weights sha256 mismatch: expected "
+                            f"{expected_text}, got {actual_sha}"
+                        )
+                    else:
+                        weights_ok = True
+                except Exception as exc:  # noqa: BLE001 - corrupt weights
+                    weights_reason = f"failed to hash extractor weights: {exc}"
+        external_status = "ok" if weights_ok else "invalid"
+        extractor_rec = {
+            "path": str(extractor_dir),
+            "manifest_path": str(extractor_dir / "manifest.json"),
+            "config_path": str(extractor_dir / "config.json"),
+            "exists": True,
+            "manifest": {
+                "run_id": str(extractor_meta.get("extractor_id") or extractor_id),
+                "status": external_status,
+                "extractor_id": extractor_meta.get("extractor_id"),
+                "extractor_type": extractor_meta.get("extractor_type"),
+                "weights_path": weights_path_raw,
+                "weights_sha256": expected_sha,
+                "feature_dim": extractor_meta.get("feature_dim"),
+            },
+            "config": {},
+            "config_inner": {},
+            "timings": {},
+            "problems": (
+                []
+                if weights_ok
+                else [
+                    {
+                        "kind": "invalid_weights",
+                        "path": str(weights_path_raw),
+                        "reason": weights_reason,
+                    }
+                ]
+            ),
+            "manifest_status": external_status,
+            "status": external_status,
+            "reason": "" if weights_ok else weights_reason,
+            "healthy": weights_ok,
+            "external_override": True,
+        }
+        if not weights_ok:
+            _add_anomaly(
+                anomalies,
+                "invalid_weights",
+                stage="extractor",
+                run_id=str(extractor_meta.get("extractor_id") or extractor_id),
+                run_dir=extractor_dir,
+                reason=weights_reason,
+                path=weights_path_raw,
+                problems=extractor_rec["problems"],
+            )
+    else:
+        _notify_issue(
+            anomalies,
+            extractor_rec,
+            stage="extractor",
+            expected_run_id=str(
+                extractor_rec.get("manifest", {}).get("run_id") or extractor_id
+            ),
+            missing_kind="missing_extractor",
+            failed_kind="failed_extractor",
+        )
+    actual_extractor_id = str(
+        extractor_meta.get("extractor_id")
+        or extractor_rec.get("manifest", {}).get("extractor_id")
+        or extractor_id
     )
     extractor_record = {
         "record": extractor_rec,
         "dir": extractor_dir,
-        "extractor_id": extractor_id,
+        "extractor_id": actual_extractor_id,
+        "protocol_extractor_id": extractor_id,
+        "meta": extractor_meta,
+        "extractor_type": extractor_meta.get("extractor_type")
+        or extractor_rec.get("manifest", {}).get("extractor_type"),
+        "weights_path": extractor_meta.get("weights_path")
+        or extractor_rec.get("manifest", {}).get("weights_path"),
+        "weights_sha256": extractor_meta.get("weights_sha256")
+        or extractor_rec.get("manifest", {}).get("weights_sha256"),
+        "feature_dim": extractor_meta.get("feature_dim")
+        or extractor_rec.get("manifest", {}).get("feature_dim"),
+        "library": extractor_meta.get("library"),
+        "preprocessing": extractor_meta.get("preprocessing"),
+        "external_override": extractor_override
+        and not (extractor_dir / "manifest.json").is_file(),
     }
     return codec_records, codec_reconstruction, extractor_record
 
@@ -1378,9 +1573,11 @@ def _scan_evals(
     layout: Layout,
     inspector: _RunInspector,
     anomalies: list[dict[str, Any]],
+    *,
+    dataset: str,
 ) -> dict[str, dict[str, Any]]:
     records: dict[str, dict[str, Any]] = {}
-    root = layout.root / "evaluation" / "mnist"
+    root = layout.root / "evaluation" / dataset
     if not root.is_dir():
         return records
     for eval_dir in find_run_dirs(root):
@@ -1446,24 +1643,42 @@ def _scan_evals(
     return records
 
 
-def collect_mnist_full_summary(
+def collect_full_summary(
     output_root: Path | str = DEFAULT_OUTPUT_ROOT,
     *,
     protocol: dict[str, Any] | None = None,
     protocol_path: Path | str | None = None,
     split: str = "val",
+    dataset: str | None = None,
 ) -> dict[str, Any]:
     """Read the diagnostics tree and collect tables without writing anything."""
     if split not in ("val", "test"):
         raise FullSummaryError(f"unsupported split {split!r}")
+    requested_dataset = str(dataset or "mnist").lower()
+    if requested_dataset == "cifar-10":
+        requested_dataset = "cifar10"
+    if requested_dataset not in ("mnist", "cifar10"):
+        raise FullSummaryError(f"unsupported dataset {dataset!r}")
     layout = Layout(output_root)
     resolved_protocol, protocol_source = _resolve_summary_protocol(
-        layout, protocol=protocol, protocol_path=protocol_path
+        layout,
+        protocol=protocol,
+        protocol_path=protocol_path,
+        dataset=requested_dataset,
+    )
+    protocol_dataset = str(resolved_protocol["dataset"]).lower()
+    protocol_name = str(
+        resolved_protocol.get("protocol_name")
+        or (
+            PROTOCOL_NAME_CIFAR10_FULL
+            if protocol_dataset == "cifar10"
+            else PROTOCOL_NAME
+        )
     )
     protocol_present = (
         protocol is not None
         or protocol_path is not None
-        or layout.protocol_path(PROTOCOL_NAME).is_file()
+        or layout.protocol_path(protocol_name).is_file()
     )
     roots = _runtime_roots(resolved_protocol, layout)
     pairs = [
@@ -1480,6 +1695,7 @@ def collect_mnist_full_summary(
         layout,
         resolved_protocol,
         pairs,
+        dataset=protocol_dataset,
         geometry_override=roots["geometry_dir"],
         anomalies=anomalies,
         not_evaluable=not_evaluable,
@@ -1488,12 +1704,13 @@ def collect_mnist_full_summary(
         layout,
         resolved_protocol,
         pairs,
+        dataset=protocol_dataset,
         inspector=inspector,
         anomalies=anomalies,
         roots=roots,
     )
 
-    plan = build_mnist_full_plan(
+    plan = build_full_plan(
         resolved_protocol,
         geometry_by_pair=geometry_by_pair,
         split=split,
@@ -1524,16 +1741,18 @@ def collect_mnist_full_summary(
         "flow",
         inspector,
         anomalies,
-        root_relatives=(("flows", "mnist"),),
+        root_relatives=(("flows", protocol_dataset),),
     )
     _scan_actual_stage_dirs(
         layout,
         "sample",
         inspector,
         anomalies,
-        root_relatives=(("samples", "mnist"),),
+        root_relatives=(("samples", protocol_dataset),),
     )
-    actual_eval_records = _scan_evals(layout, inspector, anomalies)
+    actual_eval_records = _scan_evals(
+        layout, inspector, anomalies, dataset=protocol_dataset
+    )
 
     flow_records: dict[tuple[int, int, str], dict[str, Any]] = {}
     flow_inventory: list[dict[str, Any]] = []
@@ -1618,6 +1837,8 @@ def collect_mnist_full_summary(
             "weights_hash": manifest.get(
                 "flow_weights_hash", manifest.get("weights_hash")
             ),
+            "model_id": manifest.get("model_id", manifest.get("flow_model_id")),
+            "training_config_hash": manifest.get("training_config_hash"),
             "train_s": _finite_or_none(
                 manifest.get("train_seconds")
                 if manifest.get("train_seconds") is not None
@@ -1737,7 +1958,7 @@ def collect_mnist_full_summary(
             else None
         )
         eval_id = make_full_eval_id(
-            dataset="mnist",
+            dataset=protocol_dataset,
             dim=dim,
             seed=seed,
             flow_id=str(entry["flow_id"]),
@@ -1747,7 +1968,7 @@ def collect_mnist_full_summary(
             n_samples=int(entry["n_samples"]),
             split=split,
         )
-        eval_dir = layout.evaluation_dir("mnist", dim, seed, eval_id)
+        eval_dir = layout.evaluation_dir(protocol_dataset, dim, seed, eval_id)
         eval_rec = actual_eval_records.get(str(eval_dir)) or inspector.inspect(eval_dir)
         if eval_rec.get("status") not in ("ok", "not_evaluable"):
             # Only notify missing when the evaluation directory truly is absent.
@@ -1998,6 +2219,203 @@ def collect_mnist_full_summary(
         fallback_counts = sample_manifest.get(
             "fallback_counts", sample_config.get("fallback_counts")
         )
+        geometry_bank = geometry_selected
+        if geometry_id and geometry_bank.get("geometry_id") != geometry_id:
+            for candidate in geometry_records:
+                if candidate.get("geometry_id") == geometry_id:
+                    geometry_bank = candidate
+                    break
+        bank_fields = {
+            key: geometry_bank.get(key)
+            for key in (
+                "n_bank",
+                "bank_bytes",
+                "bank_file_bytes",
+                "index_bytes",
+                "index_file_bytes",
+                "latent_bank_path",
+                "latent_index_path",
+            )
+        }
+        memory_doc = eval_metrics.get("memory") if eval_ok else None
+        library_doc = eval_metrics.get("library_verification") if eval_ok else None
+        memory_fields: dict[str, Any] = {
+            "memory_check": False,
+            "memory_group": None,
+            "memory_n_train_library": None,
+            "memory_n_heldout": None,
+            "memory_quantile": None,
+            "memory_threshold_distance": None,
+            "memory_extreme_threshold_distance": None,
+            "memory_flagged_count": None,
+            "memory_flagged_fraction": None,
+            "memory_generated_median_distance": None,
+            "memory_heldout_median_distance": None,
+            "memory_ks_statistic": None,
+            "memory_median_ratio": None,
+            "memory_case_ids": [],
+            "memory_cases": [],
+            "memory_files": {},
+        }
+        if isinstance(memory_doc, dict):
+            groups_doc = memory_doc.get("groups")
+            groups_doc = groups_doc if isinstance(groups_doc, dict) else {}
+            memory_group = memory_doc.get("sample_group")
+            if memory_group is None and len(groups_doc) == 1:
+                memory_group = next(iter(groups_doc))
+            group_doc = (
+                groups_doc.get(memory_group, {})
+                if isinstance(memory_group, str)
+                else {}
+            )
+            mem_doc = group_doc.get("memory", {}) if isinstance(group_doc, dict) else {}
+            thresholds_doc = memory_doc.get("thresholds")
+            thresholds_doc = thresholds_doc if isinstance(thresholds_doc, dict) else {}
+            distance_stats = (
+                group_doc.get("distance_stats", {})
+                if isinstance(group_doc, dict)
+                else {}
+            )
+            heldout_block = memory_doc.get("heldout")
+            heldout_stats = (
+                heldout_block.get("distance_stats", {})
+                if isinstance(heldout_block, dict)
+                else {}
+            )
+            memory_fields.update(
+                {
+                    "memory_check": True,
+                    "memory_group": memory_group,
+                    "memory_n_train_library": memory_doc.get("n_train_library"),
+                    "memory_n_heldout": memory_doc.get("n_heldout"),
+                    "memory_quantile": _finite_or_none(thresholds_doc.get("quantile")),
+                    "memory_threshold_distance": _finite_or_none(
+                        thresholds_doc.get("heldout_quantile_distance")
+                    ),
+                    "memory_extreme_threshold_distance": _finite_or_none(
+                        thresholds_doc.get("heldout_min_distance")
+                    ),
+                    "memory_flagged_count": (
+                        None
+                        if not isinstance(mem_doc, dict)
+                        else mem_doc.get("flagged_count")
+                    ),
+                    "memory_flagged_fraction": _finite_or_none(
+                        (
+                            group_doc.get("flagged_fraction")
+                            if isinstance(group_doc, dict)
+                            else None
+                        )
+                        if isinstance(group_doc, dict)
+                        and group_doc.get("flagged_fraction") is not None
+                        else (
+                            mem_doc.get("flagged_fraction")
+                            if isinstance(mem_doc, dict)
+                            else None
+                        )
+                    ),
+                    "memory_generated_median_distance": _finite_or_none(
+                        distance_stats.get("median")
+                        if isinstance(distance_stats, dict)
+                        else None
+                    ),
+                    "memory_heldout_median_distance": _finite_or_none(
+                        heldout_stats.get("median")
+                        if isinstance(heldout_stats, dict)
+                        else None
+                    ),
+                    "memory_ks_statistic": _finite_or_none(
+                        group_doc.get("ks_statistic")
+                        if isinstance(group_doc, dict)
+                        else None
+                    ),
+                    "memory_median_ratio": _finite_or_none(
+                        group_doc.get("median_ratio")
+                        if isinstance(group_doc, dict)
+                        else None
+                    ),
+                    "memory_case_ids": list(
+                        mem_doc.get("case_ids", []) if isinstance(mem_doc, dict) else []
+                    ),
+                    "memory_cases": list(
+                        mem_doc.get("cases", []) if isinstance(mem_doc, dict) else []
+                    ),
+                    "memory_files": dict(eval_metrics.get("memory_files") or {}),
+                }
+            )
+        row_eval_id = (
+            eval_manifest.get("run_id", eval_bundle["eval_id"]) if eval_bundle else None
+        )
+        row_eval_dir = str(eval_bundle["eval_dir"]) if eval_bundle else None
+        memory_required = bool(
+            resolved_protocol.get("evaluation", {}).get("memory_check", False)
+        )
+        if eval_ok and memory_required:
+            if not isinstance(memory_doc, dict):
+                _add_anomaly(
+                    anomalies,
+                    "missing_memory_check",
+                    stage="evaluate",
+                    run_id=str(row_eval_id or ""),
+                    run_dir=row_eval_dir,
+                    reason="evaluation metrics are missing embedded memory check",
+                    D=dim,
+                    seed=seed,
+                    flow_id=flow_id,
+                    group=group,
+                    alpha=alpha,
+                )
+            else:
+                for role in (
+                    "json",
+                    "distances_npz",
+                    "distance_plot",
+                    "examples_plot",
+                ):
+                    recorded_path = memory_fields["memory_files"].get(role)
+                    if not recorded_path or not Path(str(recorded_path)).is_file():
+                        _add_anomaly(
+                            anomalies,
+                            "missing_memory_artifact",
+                            stage="evaluate",
+                            run_id=str(row_eval_id or ""),
+                            run_dir=row_eval_dir,
+                            reason=f"missing memory artifact {role}: {recorded_path}",
+                            path=recorded_path,
+                            D=dim,
+                            seed=seed,
+                            flow_id=flow_id,
+                            group=group,
+                            alpha=alpha,
+                        )
+            if not isinstance(library_doc, dict):
+                _add_anomaly(
+                    anomalies,
+                    "missing_library_verification",
+                    stage="evaluate",
+                    run_id=str(row_eval_id or ""),
+                    run_dir=row_eval_dir,
+                    reason="evaluation metrics are missing library_verification",
+                    D=dim,
+                    seed=seed,
+                    flow_id=flow_id,
+                    group=group,
+                    alpha=alpha,
+                )
+            elif not bool(library_doc.get("ok")):
+                _add_anomaly(
+                    anomalies,
+                    "library_verification_failed",
+                    stage="evaluate",
+                    run_id=str(row_eval_id or ""),
+                    run_dir=row_eval_dir,
+                    reason="library verification reported ok=false",
+                    D=dim,
+                    seed=seed,
+                    flow_id=flow_id,
+                    group=group,
+                    alpha=alpha,
+                )
         row = {
             "split": split,
             "D": dim,
@@ -2007,6 +2425,12 @@ def collect_mnist_full_summary(
             "group": group,
             "alpha": None if alpha is None else float(alpha),
             "flow_id": flow_id,
+            "flow_model_id": (
+                sample_manifest.get("flow_model_id")
+                or sample_config.get("flow_model_id")
+                or flow_doc.get("model_id")
+            ),
+            "flow_training_config_hash": flow_doc.get("training_config_hash"),
             "flow_match_mode": entry.get("flow_match_mode", flow_doc.get("match_mode")),
             "flow_sig2_ref": entry.get("flow_sig2_ref"),
             "flow_group": flow_group,
@@ -2070,7 +2494,7 @@ def collect_mnist_full_summary(
             "d_used": None if d_used_raw is None else int(d_used_raw),
             "relative_codim": relative_codim,
             "rounding_rule": rounding_rule
-            or protocol.get("geometry", {}).get("rounding_rule"),
+            or resolved_protocol.get("geometry", {}).get("rounding_rule"),
             "geometry_id": geometry_id,
             "geometry_status": geometry_status,
             "geometry_reason": geometry_reason,
@@ -2080,6 +2504,14 @@ def collect_mnist_full_summary(
             "geometry_comparison_evaluable": sample_config.get(
                 "geometry_comparison_evaluable",
                 sample_manifest.get("geometry_comparison_evaluable"),
+            ),
+            **bank_fields,
+            **memory_fields,
+            "library_verification_ok": (
+                library_doc.get("ok") if isinstance(library_doc, dict) else None
+            ),
+            "library_verification": (
+                dict(library_doc) if isinstance(library_doc, dict) else None
             ),
             "fallback_count": sample_manifest.get(
                 "fallback_count", sample_config.get("fallback_count")
@@ -2124,6 +2556,14 @@ def collect_mnist_full_summary(
             )
             if eval_ok
             else None,
+            "extractor_weights_sha256": eval_metrics.get("extractor_weights_sha256")
+            if eval_ok
+            else None,
+            "extractor_weights_path": eval_metrics.get("extractor_weights_path")
+            if eval_ok
+            else None,
+            "extractor_type": eval_metrics.get("extractor_type") if eval_ok else None,
+            "extractor_library": extractor_record.get("library") if eval_ok else None,
             "codec_id": sample_config.get("codec_id", sample_manifest.get("codec_id"))
             or flow_doc.get("codec_id"),
             "codec_weights_hash": sample_config.get(
@@ -2498,7 +2938,8 @@ def collect_mnist_full_summary(
             "status": extractor_rec.get("status"),
             "healthy": bool(extractor_rec.get("healthy")),
             "reason": extractor_rec.get("reason") or "",
-            "extractor_id": resolved_protocol["extractor"]["id"],
+            "extractor_id": extractor_record["extractor_id"],
+            "protocol_extractor_id": extractor_record["protocol_extractor_id"],
         }
     )
     for dim, seed in pairs:
@@ -2511,7 +2952,7 @@ def collect_mnist_full_summary(
                 "seed": int(seed),
                 "run_id": str(
                     rec.get("manifest", {}).get("run_id")
-                    or f"codec_mnist_D{dim}_seed{seed}"
+                    or f"codec_{protocol_dataset}_D{dim}_seed{seed}"
                 ),
                 "path": codec_rec.get("dir"),
                 "status": rec.get("status"),
@@ -2534,6 +2975,13 @@ def collect_mnist_full_summary(
                 "d_est": geometry_record.get("d_est"),
                 "d_used": geometry_record.get("d_used"),
                 "relative_codim": geometry_record.get("relative_codim"),
+                "n_bank": geometry_record.get("n_bank"),
+                "bank_bytes": geometry_record.get("bank_bytes"),
+                "bank_file_bytes": geometry_record.get("bank_file_bytes"),
+                "index_bytes": geometry_record.get("index_bytes"),
+                "index_file_bytes": geometry_record.get("index_file_bytes"),
+                "latent_bank_path": geometry_record.get("latent_bank_path"),
+                "latent_index_path": geometry_record.get("latent_index_path"),
                 "split": split,
             }
         )
@@ -2610,6 +3058,11 @@ def collect_mnist_full_summary(
         "evaluation_mismatch",
         "unexpected_not_evaluable",
         "shared_id_violation",
+        "corrupt_generated_images",
+        "library_verification_failed",
+        "missing_library_verification",
+        "missing_memory_artifact",
+        "missing_memory_check",
     }
     invalid_list = [
         item for item in anomalies_sorted if item.get("kind") in invalid_kinds
@@ -2667,6 +3120,13 @@ def collect_mnist_full_summary(
                     )
                 },
                 "host": manifest.get("host"),
+                "n_bank": manifest.get("n_bank"),
+                "bank_bytes": manifest.get("bank_bytes"),
+                "bank_file_bytes": manifest.get("bank_file_bytes"),
+                "index_bytes": manifest.get("index_bytes"),
+                "index_file_bytes": manifest.get("index_file_bytes"),
+                "latent_bank_path": manifest.get("latent_bank_path"),
+                "latent_index_path": manifest.get("latent_index_path"),
                 "gpu": manifest.get("gpu"),
                 "worker": manifest.get("worker"),
                 "job_tag": manifest.get("job_tag"),
@@ -2764,10 +3224,155 @@ def collect_mnist_full_summary(
             }
         )
 
+    memory_rows: list[dict[str, Any]] = []
+    memorization_cases: list[dict[str, Any]] = []
+    library_rows: list[dict[str, Any]] = []
+    for row in rows:
+        if row.get("memory_check"):
+            memory_rows.append(
+                {
+                    "D": row["D"],
+                    "seed": row["seed"],
+                    "split": row["split"],
+                    "variance": row["variance"],
+                    "match_mode": row["match_mode"],
+                    "group": row["group"],
+                    "alpha": row["alpha"],
+                    "flow_id": row["flow_id"],
+                    "memory_group": row.get("memory_group"),
+                    "n_train_library": row.get("memory_n_train_library"),
+                    "n_heldout": row.get("memory_n_heldout"),
+                    "quantile": row.get("memory_quantile"),
+                    "threshold_distance": row.get("memory_threshold_distance"),
+                    "extreme_threshold_distance": row.get(
+                        "memory_extreme_threshold_distance"
+                    ),
+                    "flagged_count": row.get("memory_flagged_count"),
+                    "flagged_fraction": row.get("memory_flagged_fraction"),
+                    "generated_median_distance": row.get(
+                        "memory_generated_median_distance"
+                    ),
+                    "heldout_median_distance": row.get(
+                        "memory_heldout_median_distance"
+                    ),
+                    "ks_statistic": row.get("memory_ks_statistic"),
+                    "median_ratio": row.get("memory_median_ratio"),
+                    "case_ids": list(row.get("memory_case_ids") or []),
+                    "cases": list(row.get("memory_cases") or []),
+                    "memory_files": dict(row.get("memory_files") or {}),
+                    "sample_run_id": row.get("sample_run_id"),
+                    "evaluation_run_id": row.get("evaluation_run_id"),
+                    "run_dir": row.get("evaluation_run_dir"),
+                }
+            )
+            for case in row.get("memory_cases") or []:
+                memorization_cases.append(
+                    {
+                        "D": row["D"],
+                        "seed": row["seed"],
+                        "split": row["split"],
+                        "variance": row["variance"],
+                        "match_mode": row["match_mode"],
+                        "group": row["group"],
+                        "alpha": row["alpha"],
+                        "flow_id": row["flow_id"],
+                        "memory_group": row.get("memory_group"),
+                        "sample_id": case.get("sample_id"),
+                        "nearest_train_id": case.get("nearest_train_id"),
+                        "distance": case.get("distance"),
+                        "severity": case.get("severity"),
+                        "threshold": case.get("threshold"),
+                        "extreme_threshold": case.get("extreme_threshold"),
+                        "sample_run_id": row.get("sample_run_id"),
+                        "evaluation_run_id": row.get("evaluation_run_id"),
+                        "run_dir": row.get("evaluation_run_dir"),
+                    }
+                )
+        library_doc = row.get("library_verification")
+        if isinstance(library_doc, dict):
+            feature_lib = library_doc.get("feature_library")
+            feature_lib = feature_lib if isinstance(feature_lib, dict) else {}
+            geometry_lib = library_doc.get("geometry_library")
+            geometry_lib = geometry_lib if isinstance(geometry_lib, dict) else {}
+            library_rows.append(
+                {
+                    "D": row["D"],
+                    "seed": row["seed"],
+                    "geometry_id": row.get("geometry_id"),
+                    "sample_run_id": row.get("sample_run_id"),
+                    "evaluation_run_id": row.get("evaluation_run_id"),
+                    "run_dir": row.get("evaluation_run_dir"),
+                    "ok": bool(library_doc.get("ok")),
+                    "feature_library_ok": bool(feature_lib.get("ok")),
+                    "feature_subset_of_train": bool(feature_lib.get("subset_of_train")),
+                    "feature_val_overlap": feature_lib.get("val_overlap"),
+                    "feature_test_overlap": feature_lib.get("test_overlap"),
+                    "feature_n_ids": feature_lib.get("n_ids"),
+                    "feature_ids_sha256": feature_lib.get("ids_sha256"),
+                    "geometry_library_ok": bool(geometry_lib.get("ok")),
+                    "geometry_applicable": geometry_lib.get("applicable"),
+                    "geometry_subset_of_train": geometry_lib.get("subset_of_train"),
+                    "geometry_val_overlap": geometry_lib.get("val_overlap"),
+                    "geometry_test_overlap": geometry_lib.get("test_overlap"),
+                    "geometry_n_ids": geometry_lib.get("n_ids"),
+                    "geometry_ids_sha256": geometry_lib.get("ids_sha256"),
+                    "report": dict(library_doc),
+                }
+            )
+    memorization_cases.sort(
+        key=lambda item: (
+            int(item["D"]),
+            int(item["seed"]),
+            float(item["variance"]),
+            str(item.get("match_mode") or ""),
+            str(item["group"]),
+            -1.0 if item.get("alpha") is None else float(item["alpha"]),
+            float("inf")
+            if _finite_or_none(item.get("distance")) is None
+            else float(item["distance"]),
+            int(item.get("sample_id") or 0),
+        )
+    )
+    memory_required = bool(
+        resolved_protocol.get("evaluation", {}).get("memory_check", False)
+    )
+    library_verification_ok = (
+        all(item.get("ok") for item in library_rows) if library_rows else None
+    )
+    memory_block = {
+        "enabled": memory_required,
+        "rows": memory_rows,
+        "cases": memorization_cases,
+        "flagged_total": int(
+            sum(
+                int(item.get("flagged_count") or 0)
+                for item in memory_rows
+                if item.get("flagged_count") is not None
+            )
+        ),
+        "library_verification": library_rows,
+        "library_verification_ok": library_verification_ok,
+        "distance_metric": "euclidean",
+        "neighbor_k": 1,
+        "feature_space": "frozen_extractor_penultimate_features",
+        "threshold_definition": (
+            "generated sample flagged when 1-NN distance to train library <= "
+            "held-out real-to-train quantile threshold; extreme when <= minimum "
+            "held-out distance"
+        ),
+    }
+
     return {
         "schema_version": 1,
-        "preset": "mnist-full",
-        "dataset": "mnist",
+        "preset": str(
+            resolved_protocol.get("preset")
+            or (
+                PRESET_CIFAR10_FULL
+                if protocol_dataset == "cifar10"
+                else PRESET_MNIST_FULL
+            )
+        ),
+        "dataset": protocol_dataset,
         "split": split,
         "protocol": resolved_protocol,
         "protocol_source": protocol_source,
@@ -2854,8 +3459,23 @@ def collect_mnist_full_summary(
             "path": str(extractor_record["dir"]),
             "status": extractor_rec.get("status"),
             "healthy": extractor_rec.get("healthy"),
-            "extractor_id": resolved_protocol["extractor"]["id"],
+            "extractor_id": extractor_record["extractor_id"],
+            "protocol_extractor_id": extractor_record["protocol_extractor_id"],
+            "extractor_type": extractor_record.get("extractor_type"),
+            "weights_path": extractor_record.get("weights_path"),
+            "weights_sha256": extractor_record.get("weights_sha256"),
+            "feature_dim": extractor_record.get("feature_dim"),
+            "library": extractor_record.get("library"),
+            "preprocessing": extractor_record.get("preprocessing"),
+            "external_override": extractor_record.get("external_override", False),
+            "protocol_extractor": resolved_protocol.get("extractor"),
         },
+        "memory": memory_block,
+        "memory_summary": memory_rows,
+        "memorization_cases": memorization_cases,
+        "library_verification": library_rows,
+        "memory_check_enabled": memory_required,
+        "invalid_kinds": sorted(invalid_kinds),
         "resources": resources,
         "resource_summary": resource_summary,
         "plan": {
@@ -2978,92 +3598,132 @@ def _generate_full_paired_grids(
         return _load_images_for_figure(row, anomalies, cache)
 
     primary_alpha = 1.0 if 1.0 in alphas else (max(alphas) if alphas else None)
+    alpha_values: list[float | None] = []
+    if primary_alpha is not None:
+        alpha_values.append(primary_alpha)
+    for value in alphas:
+        if primary_alpha is None or not math.isclose(
+            float(value), float(primary_alpha), rel_tol=0.0, abs_tol=1e-12
+        ):
+            alpha_values.append(float(value))
+    if not alpha_values:
+        alpha_values = [None]
     for dim in [int(value) for value in protocol["dims"]]:
         for seed in [int(value) for value in protocol["seeds"]]:
             for variance in [
                 float(value) for value in protocol["variances"] if float(value) > 0.0
             ]:
-                iid_arrays: dict[str, np.ndarray] = {}
-                for label, group, alpha in (
-                    ("A", "A", None),
-                    ("B", "B", None),
-                    ("C", "C", None),
-                    (
-                        f"F_alpha_{format_float(primary_alpha)}",
-                        "F",
-                        primary_alpha,
-                    ),
-                    ("pca_B", "pca_B", 1.0),
-                ):
-                    if label.startswith("F_alpha_") and primary_alpha is None:
-                        continue
-                    images = _images_for(dim, seed, variance, None, group, alpha)
-                    if images is not None:
-                        iid_arrays[label] = images
-                if len(iid_arrays) >= 2:
-                    relative = str(
-                        Path("paired")
-                        / (
-                            f"paired_D{dim}_seed{seed}_sig2_"
-                            f"{format_float(variance)}_{split}_iid.png"
+                for alpha_value in alpha_values:
+                    suffix = (
+                        ""
+                        if alpha_value is None
+                        or (
+                            primary_alpha is not None
+                            and math.isclose(
+                                float(alpha_value),
+                                float(primary_alpha),
+                                rel_tol=0.0,
+                                abs_tol=1e-12,
+                            )
                         )
+                        else f"_alpha_{format_float(float(alpha_value))}"
                     )
-                    save_paired_image_grid(
-                        iid_arrays,
-                        analysis_dir / relative,
-                        max_images=max_images,
-                        context=(
-                            f"full summary paired IID grid D={dim} seed={seed} "
-                            f"sig2={format_float(variance)} split={split}"
-                        ),
+                    iid_arrays: dict[str, np.ndarray] = {}
+                    alpha_label_iid = (
+                        "none"
+                        if alpha_value is None
+                        else format_float(float(alpha_value))
                     )
-                    relative_paths.append(relative)
-                for match_mode in protocol["match_modes"]:
-                    nid_arrays: dict[str, np.ndarray] = {}
-                    label_specs: list[tuple[str, str, str | None, float | None]] = [
-                        ("B", "B", None, None),
-                        ("C", "C", None, None),
-                        ("D", "D", str(match_mode), None),
+                    for label, group, alpha in (
+                        ("A", "A", None),
+                        ("B", "B", None),
+                        ("C", "C", None),
                         (
-                            f"E_alpha_{format_float(primary_alpha)}",
-                            "E",
-                            str(match_mode),
-                            primary_alpha,
-                        ),
-                        (
-                            f"F_alpha_{format_float(primary_alpha)}",
+                            f"F_alpha_{alpha_label_iid}",
                             "F",
-                            None,
-                            primary_alpha,
+                            alpha_value,
                         ),
-                        ("pca_B", "pca_B", None, 1.0),
-                        ("pca_D", "pca_D", str(match_mode), 1.0),
-                    ]
-                    for label, group, mode, alpha in label_specs:
-                        if group in ("E", "F") and alpha is None:
+                        ("pca_B", "pca_B", 1.0),
+                    ):
+                        if label.startswith("F_alpha_") and alpha_value is None:
                             continue
-                        images = _images_for(dim, seed, variance, mode, group, alpha)
+                        images = _images_for(dim, seed, variance, None, group, alpha)
                         if images is not None:
-                            nid_arrays[label] = images
-                    if len(nid_arrays) >= 2:
+                            iid_arrays[label] = images
+                    if len(iid_arrays) >= 2:
                         relative = str(
                             Path("paired")
                             / (
                                 f"paired_D{dim}_seed{seed}_sig2_"
-                                f"{format_float(variance)}_{match_mode}_{split}_nid.png"
+                                f"{format_float(variance)}_{split}_iid{suffix}.png"
                             )
                         )
                         save_paired_image_grid(
-                            nid_arrays,
+                            iid_arrays,
                             analysis_dir / relative,
                             max_images=max_images,
                             context=(
-                                f"full summary paired NID grid D={dim} seed={seed} "
-                                f"sig2={format_float(variance)} match_mode="
-                                f"{match_mode} split={split}"
+                                f"full summary paired IID grid D={dim} seed={seed} "
+                                f"sig2={format_float(variance)} "
+                                f"alpha={alpha_value} split={split}"
                             ),
                         )
                         relative_paths.append(relative)
+                    for match_mode in protocol["match_modes"]:
+                        nid_arrays: dict[str, np.ndarray] = {}
+                        alpha_label = (
+                            "none"
+                            if alpha_value is None
+                            else format_float(float(alpha_value))
+                        )
+                        label_specs: list[tuple[str, str, str | None, float | None]] = [
+                            ("B", "B", None, None),
+                            ("C", "C", None, None),
+                            ("D", "D", str(match_mode), None),
+                            (
+                                f"E_alpha_{alpha_label}",
+                                "E",
+                                str(match_mode),
+                                alpha_value,
+                            ),
+                            (
+                                f"F_alpha_{alpha_label}",
+                                "F",
+                                None,
+                                alpha_value,
+                            ),
+                            ("pca_B", "pca_B", None, 1.0),
+                            ("pca_D", "pca_D", str(match_mode), 1.0),
+                        ]
+                        for label, group, mode, alpha in label_specs:
+                            if group in ("E", "F") and alpha is None:
+                                continue
+                            images = _images_for(
+                                dim, seed, variance, mode, group, alpha
+                            )
+                            if images is not None:
+                                nid_arrays[label] = images
+                        if len(nid_arrays) >= 2:
+                            relative = str(
+                                Path("paired")
+                                / (
+                                    f"paired_D{dim}_seed{seed}_sig2_"
+                                    f"{format_float(variance)}_{match_mode}_"
+                                    f"{split}_nid{suffix}.png"
+                                )
+                            )
+                            save_paired_image_grid(
+                                nid_arrays,
+                                analysis_dir / relative,
+                                max_images=max_images,
+                                context=(
+                                    f"full summary paired NID grid D={dim} "
+                                    f"seed={seed} sig2={format_float(variance)} "
+                                    f"match_mode={match_mode} alpha={alpha_value} "
+                                    f"split={split}"
+                                ),
+                            )
+                            relative_paths.append(relative)
     return sorted(relative_paths)
 
 
@@ -3345,15 +4005,76 @@ def _write_csv_pair_files(
             "n_groups",
         ),
     )
+    memory_csv_rows = []
+    for entry in summary.get("memory_summary", []):
+        memory_csv_rows.append(
+            {
+                **{
+                    column: entry.get(column)
+                    for column in MEMORY_CSV_COLUMNS
+                    if column
+                    not in (
+                        "case_ids",
+                        "cases_json",
+                        "memory_files_json",
+                    )
+                },
+                "case_ids": json.dumps(entry.get("case_ids") or []),
+                "cases_json": json.dumps(entry.get("cases") or [], sort_keys=True),
+                "memory_files_json": json.dumps(
+                    entry.get("memory_files") or {}, sort_keys=True
+                ),
+            }
+        )
+    _write("memory_summary.csv", memory_csv_rows, MEMORY_CSV_COLUMNS)
+    _write(
+        "library_verification.csv",
+        summary.get("library_verification", []),
+        LIBRARY_CSV_COLUMNS,
+    )
     return written
 
 
-def summarize_mnist_full(
+def _copy_memory_figures(
+    summary: dict[str, Any], report_dir: Path
+) -> tuple[list[str], list[dict[str, Any]]]:
+    """Copy per-evaluation memory plots read-only into the analysis report."""
+    figures: list[str] = []
+    problems: list[dict[str, Any]] = []
+    memory_block = summary.get("memory")
+    if not isinstance(memory_block, dict):
+        return figures, problems
+    for entry in memory_block.get("rows", []) or []:
+        files = entry.get("memory_files")
+        files = files if isinstance(files, dict) else {}
+        sample_run_id = str(entry.get("sample_run_id") or "unknown")
+        for role, filename in (
+            ("distance_plot", "memory_distances.png"),
+            ("examples_plot", "memory_examples.png"),
+        ):
+            recorded = files.get(role)
+            if not recorded:
+                continue
+            source = Path(str(recorded))
+            if not source.is_file():
+                continue
+            relative = Path("memory") / f"{sample_run_id}_{filename}"
+            target = report_dir / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            data = source.read_bytes()
+            if not target.is_file() or target.read_bytes() != data:
+                target.write_bytes(data)
+            figures.append(str(relative))
+    return sorted(set(figures)), problems
+
+
+def summarize_full(
     output_root: Path | str = DEFAULT_OUTPUT_ROOT,
     analysis_root: Path | str = DEFAULT_ANALYSIS_ROOT,
     *,
     protocol: dict[str, Any] | None = None,
     protocol_path: Path | str | None = None,
+    dataset: str | None = None,
     split: str = "val",
     report_tag: str | None = None,
     png_max_images: int = 16,
@@ -3361,14 +4082,16 @@ def summarize_mnist_full(
     """Read-only summary: build tables/figures under analysis_root only."""
     output_path = Path(output_root)
     analysis_path = Path(analysis_root)
-    tag = report_tag or default_full_report_tag("mnist", split)
-    report_dir = analysis_path / tag
-    summary = collect_mnist_full_summary(
+    summary = collect_full_summary(
         output_path,
         protocol=protocol,
         protocol_path=protocol_path,
+        dataset=dataset,
         split=split,
     )
+    dataset_name = str(summary["dataset"])
+    tag = report_tag or default_full_report_tag(dataset_name, split)
+    report_dir = analysis_path / tag
     summary["output_root"] = str(output_path)
     summary["analysis_root"] = str(analysis_path)
     summary["report_tag"] = tag
@@ -3392,6 +4115,9 @@ def summarize_mnist_full(
     summary["paired_fid_plot"] = (
         None if plot_path is None else str(plot_path.relative_to(report_dir))
     )
+    memory_figures, _ = _copy_memory_figures(summary, report_dir)
+    if isinstance(summary.get("memory"), dict):
+        summary["memory"]["figures"] = memory_figures
     anomalies_sorted = _sort_anomalies(anomalies)
     summary["anomalies"] = anomalies_sorted
     summary["missing"] = [
@@ -3414,6 +4140,10 @@ def summarize_mnist_full(
         "unexpected_not_evaluable",
         "shared_id_violation",
         "corrupt_generated_images",
+        "library_verification_failed",
+        "missing_library_verification",
+        "missing_memory_artifact",
+        "missing_memory_check",
     }
     summary["invalid"] = [
         item for item in anomalies_sorted if item.get("kind") in invalid_kinds
@@ -3435,9 +4165,86 @@ def summarize_mnist_full(
         written_files.append(grid)
     if summary["paired_fid_plot"]:
         written_files.append(summary["paired_fid_plot"])
+    written_files.extend(memory_figures)
     summary["files"] = sorted(written_files)
     atomic_write_json(report_dir / "summary.json", summary)
     return summary
+
+
+def collect_mnist_full_summary(
+    output_root: Path | str = DEFAULT_OUTPUT_ROOT,
+    *,
+    protocol: dict[str, Any] | None = None,
+    protocol_path: Path | str | None = None,
+    split: str = "val",
+) -> dict[str, Any]:
+    return collect_full_summary(
+        output_root,
+        protocol=protocol,
+        protocol_path=protocol_path,
+        split=split,
+        dataset="mnist",
+    )
+
+
+def collect_cifar10_full_summary(
+    output_root: Path | str = DEFAULT_OUTPUT_ROOT,
+    *,
+    protocol: dict[str, Any] | None = None,
+    protocol_path: Path | str | None = None,
+    split: str = "val",
+) -> dict[str, Any]:
+    return collect_full_summary(
+        output_root,
+        protocol=protocol,
+        protocol_path=protocol_path,
+        split=split,
+        dataset="cifar10",
+    )
+
+
+def summarize_mnist_full(
+    output_root: Path | str = DEFAULT_OUTPUT_ROOT,
+    analysis_root: Path | str = DEFAULT_ANALYSIS_ROOT,
+    *,
+    protocol: dict[str, Any] | None = None,
+    protocol_path: Path | str | None = None,
+    split: str = "val",
+    report_tag: str | None = None,
+    png_max_images: int = 16,
+) -> dict[str, Any]:
+    return summarize_full(
+        output_root,
+        analysis_root,
+        protocol=protocol,
+        protocol_path=protocol_path,
+        dataset="mnist",
+        split=split,
+        report_tag=report_tag,
+        png_max_images=png_max_images,
+    )
+
+
+def summarize_cifar10_full(
+    output_root: Path | str = DEFAULT_OUTPUT_ROOT,
+    analysis_root: Path | str = DEFAULT_ANALYSIS_ROOT,
+    *,
+    protocol: dict[str, Any] | None = None,
+    protocol_path: Path | str | None = None,
+    split: str = "val",
+    report_tag: str | None = None,
+    png_max_images: int = 16,
+) -> dict[str, Any]:
+    return summarize_full(
+        output_root,
+        analysis_root,
+        protocol=protocol,
+        protocol_path=protocol_path,
+        dataset="cifar10",
+        split=split,
+        report_tag=report_tag,
+        png_max_images=png_max_images,
+    )
 
 
 __all__ = [
@@ -3446,8 +4253,12 @@ __all__ = [
     "aggregate_full_rows",
     "aggregate_paired_differences",
     "build_fallback_summary",
+    "collect_cifar10_full_summary",
+    "collect_full_summary",
     "collect_mnist_full_summary",
     "compute_paired_differences",
     "default_full_report_tag",
+    "summarize_cifar10_full",
+    "summarize_full",
     "summarize_mnist_full",
 ]

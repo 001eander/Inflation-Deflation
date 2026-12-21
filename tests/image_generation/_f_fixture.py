@@ -203,6 +203,13 @@ def write_geometry_run(
             reference_k=int(reference_k),
             k_values=[int(k) for k in k_values],
             codec_dir=str(codec_dir),
+            n_bank=len(bank),
+            bank_bytes=int(storage.bank_bytes),
+            bank_file_bytes=int(storage.bank_file_bytes),
+            index_bytes=int(storage.index_bytes),
+            index_file_bytes=int(storage.index_file_bytes),
+            latent_bank_path=str(storage.latent_path),
+            latent_index_path=str(storage.index_path),
         )
         if not_evaluable:
             ctx.set_status(
