@@ -1,4 +1,4 @@
-"""CLI command: orchestrate the MNIST A–C pilot preset."""
+"""CLI command: orchestrate the MNIST/CIFAR-10 A–C pilot presets."""
 
 from __future__ import annotations
 
@@ -11,15 +11,31 @@ from image_generation.artifacts import (
 )
 from image_generation.data import DEFAULT_DATA_ROOT, SPLIT_SEED, VAL_FRACTION
 from image_generation.experiments import (
+    CIFAR10_PILOT_VARIANCES,
     MNIST_PILOT_VARIANCES,
+    PRESET_CIFAR10_PILOT,
     PRESET_MNIST_PILOT,
+    run_cifar10_pilot,
     run_mnist_pilot,
 )
-from image_generation.features import MNIST_EXTRACTOR_ID
 
 
 def _handle_run(args: argparse.Namespace) -> int:
-    result = run_mnist_pilot(vars(args))
+    options = vars(args)
+    preset = str(options["preset"])
+    if options.get("dataset") is None:
+        options["dataset"] = "cifar10" if preset == PRESET_CIFAR10_PILOT else "mnist"
+    if options.get("variances") is None:
+        default_variances = (
+            CIFAR10_PILOT_VARIANCES
+            if options["dataset"] == "cifar10"
+            else MNIST_PILOT_VARIANCES
+        )
+        options["variances"] = ",".join(str(value) for value in default_variances)
+    if preset == PRESET_CIFAR10_PILOT:
+        result = run_cifar10_pilot(options)
+    else:
+        result = run_mnist_pilot(options)
     summary = result["summary"]
     status = "ok" if result["exit_code"] == 0 else "failed"
     print(
@@ -38,19 +54,23 @@ def _handle_run(args: argparse.Namespace) -> int:
 def register(subparsers: argparse._SubParsersAction) -> None:
     parser = subparsers.add_parser(
         "run",
-        help="Run a pilot preset (extractor, codec, flows, samples, evaluation, summary)",
+        help=(
+            "Run a pilot preset (extractor, codec, flows, samples, evaluation, "
+            "summary) for mnist-pilot or cifar10-pilot"
+        ),
     )
     parser.add_argument(
         "--preset",
-        choices=(PRESET_MNIST_PILOT,),
+        choices=(PRESET_MNIST_PILOT, PRESET_CIFAR10_PILOT),
         default=PRESET_MNIST_PILOT,
     )
-    parser.add_argument("--dataset", choices=("mnist", "cifar10"), default="mnist")
+    parser.add_argument("--dataset", choices=("mnist", "cifar10"), default=None)
     parser.add_argument("--latent-dim", type=int, default=32)
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument(
         "--variances",
-        default=",".join(str(value) for value in MNIST_PILOT_VARIANCES),
+        default=None,
+        help="Comma-separated variances (default: preset's initial grid)",
     )
     parser.add_argument("--split", choices=("val", "test"), default="val")
     parser.add_argument("--n-samples", type=int, default=256)
@@ -61,8 +81,17 @@ def register(subparsers: argparse._SubParsersAction) -> None:
     parser.add_argument("--max-train-samples", type=int, default=None)
     parser.add_argument("--max-val-samples", type=int, default=None)
     parser.add_argument("--max-test-samples", type=int, default=None)
-    parser.add_argument("--extractor-id", default=MNIST_EXTRACTOR_ID)
+    parser.add_argument(
+        "--extractor-id",
+        default=None,
+        help="Extractor id (default: mnist_cnn_v1 or cifar10_inception_v3)",
+    )
     parser.add_argument("--extractor-dir", default=None)
+    parser.add_argument(
+        "--inception-weights",
+        default=None,
+        help="Optional local InceptionV3 weights path for cifar10 prepare-extractor",
+    )
     parser.add_argument("--extractor-epochs", type=int, default=10)
     parser.add_argument("--extractor-batch-size", type=int, default=128)
     parser.add_argument("--extractor-learning-rate", type=float, default=1e-3)

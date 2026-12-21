@@ -298,13 +298,38 @@ def _load_cifar_batch(path: Path) -> tuple[np.ndarray, np.ndarray]:
             batch = pickle.load(handle, encoding="bytes")
     except Exception as exc:
         raise DatasetError(f"failed to read CIFAR batch {path}: {exc}") from exc
+    if not isinstance(batch, dict):
+        raise DatasetError(f"invalid CIFAR batch payload in {path}: expected dict")
     try:
         raw = np.asarray(batch[b"data"], dtype=np.uint8)
-        labels = np.asarray(batch[b"labels"], dtype=np.int64)
+        labels_raw = np.asarray(batch[b"labels"])
     except KeyError as exc:
         raise DatasetError(f"CIFAR batch missing key in {path}: {exc}") from exc
     if raw.ndim != 2 or raw.shape[1] != 3 * 32 * 32:
-        raise DatasetError(f"unexpected CIFAR batch data shape in {path}")
+        raise DatasetError(
+            f"unexpected CIFAR batch data shape in {path}: {tuple(raw.shape)}"
+        )
+    if labels_raw.ndim != 1 or len(labels_raw) != raw.shape[0]:
+        raise DatasetError(
+            f"CIFAR batch label count mismatch in {path}: "
+            f"labels shape {tuple(labels_raw.shape)} vs images {raw.shape[0]}"
+        )
+    integer_labels = np.issubdtype(labels_raw.dtype, np.integer)
+    float_integral_labels = (
+        np.issubdtype(labels_raw.dtype, np.floating)
+        and np.all(np.isfinite(labels_raw))
+        and np.all(labels_raw == np.floor(labels_raw))
+    )
+    if not (integer_labels or float_integral_labels):
+        raise DatasetError(
+            f"invalid CIFAR batch labels in {path}: expected integer class ids"
+        )
+    labels = labels_raw.astype(np.int64)
+    if labels.size and (int(labels.min()) < 0 or int(labels.max()) > 9):
+        raise DatasetError(
+            f"CIFAR batch labels outside 0..9 in {path}: "
+            f"min={int(labels.min())}, max={int(labels.max())}"
+        )
     images = raw.reshape(-1, 3, 32, 32).astype(np.float32) / 255.0
     return images, labels
 

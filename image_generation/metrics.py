@@ -404,10 +404,12 @@ def distribution_metrics(
         n_reconstruction_reference = len(recon_reference)
     result: dict[str, Any] = {
         "frechet_distance": float(frechet),
+        "fid": float(frechet),
         "precision": float(precision_recall["precision"]),
         "recall": float(precision_recall["recall"]),
         "coverage": float(precision_recall["coverage"]),
         "reconstruction_frechet_distance": reconstruction_frechet,
+        "reconstruction_fid": reconstruction_frechet,
         "k": int(precision_recall["k"]),
         "chunk_size": int(precision_recall["chunk_size"]),
         "n_generated": len(generated),

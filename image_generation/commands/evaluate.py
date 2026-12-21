@@ -22,6 +22,7 @@ from image_generation.commands.sample import _resolve_sampling_request
 from image_generation.common import atomic_save_npy, resolve_device, sha256_bytes
 from image_generation.data import load_dataset
 from image_generation.features import (
+    CIFAR10_INCEPTION_EXTRACTOR_ID,
     MNIST_EXTRACTOR_ID,
     ExtractorError,
     load_extractor,
@@ -305,9 +306,11 @@ def _load_reference_split(
 def _default_extractor_id(dataset: str) -> str:
     if dataset == "mnist":
         return MNIST_EXTRACTOR_ID
+    if dataset == "cifar10":
+        return CIFAR10_INCEPTION_EXTRACTOR_ID
     raise FlowError(
-        f"no default feature extractor for dataset {dataset!r} in this ticket; "
-        "pass --extractor-dir with a frozen MNIST-compatible extractor"
+        f"no default feature extractor for dataset {dataset!r}; "
+        "pass --extractor-dir with a compatible frozen extractor"
     )
 
 
@@ -385,7 +388,9 @@ def _handle_evaluate(args: argparse.Namespace) -> int:
         "extractor_id": (
             args.extractor_id
             if args.extractor_id is not None
-            else (MNIST_EXTRACTOR_ID if dataset == "mnist" else None)
+            else (
+                _default_extractor_id(dataset) if args.extractor_dir is None else None
+            )
         ),
         "extractor_dir": (
             str(Path(args.extractor_dir)) if args.extractor_dir is not None else None
@@ -397,10 +402,12 @@ def _handle_evaluate(args: argparse.Namespace) -> int:
         "device": str(args.device),
         "metric_fields": [
             "frechet_distance",
+            "fid",
             "precision",
             "recall",
             "coverage",
             "reconstruction_frechet_distance",
+            "reconstruction_fid",
         ],
     }
     inputs: dict[str, Any] = {
@@ -766,11 +773,21 @@ def _handle_evaluate(args: argparse.Namespace) -> int:
                     reconstruction_reference_images
                 ),
                 "extractor_id": extractor.extractor_id,
+                "extractor_type": getattr(
+                    extractor, "extractor_type", type(extractor).__name__
+                ),
                 "extractor_version": extractor.version,
                 "extractor_dir": str(extractor_dir),
+                "extractor_weights_path": str(getattr(extractor, "weights_path", "")),
                 "extractor_weights_sha256": extractor.weights_sha256,
                 "extractor_weights_hash": extractor.weights_hash,
                 "extractor_preprocessing": extractor.preprocessing,
+                "preprocessing": extractor.preprocessing,
+                "reference_set_convention": (
+                    extractor.metadata.get("reference_set")
+                    if isinstance(getattr(extractor, "metadata", None), dict)
+                    else None
+                ),
                 "reference": {
                     **reference_info,
                     "n_samples": len(reference_images),
@@ -784,13 +801,20 @@ def _handle_evaluate(args: argparse.Namespace) -> int:
                     "n_samples": len(reconstruction_reference_images),
                     "sample_ids": [int(sample_id) for sample_id in recon_ids],
                 },
+                "generated_shape": [int(dim) for dim in generated_images.shape],
+                "reconstruction_shape": [
+                    int(dim) for dim in reconstructed_images.shape
+                ],
+                "image_shape": [int(dim) for dim in generated_images.shape[1:]],
                 "frechet_distance": computed["frechet_distance"],
+                "fid": computed["frechet_distance"],
                 "precision": computed["precision"],
                 "recall": computed["recall"],
                 "coverage": computed["coverage"],
                 "reconstruction_frechet_distance": computed[
                     "reconstruction_frechet_distance"
                 ],
+                "reconstruction_fid": computed["reconstruction_frechet_distance"],
                 "pr_k": computed["k"],
                 "k": computed["k"],
                 "chunk_size": computed["chunk_size"],
@@ -831,12 +855,14 @@ def _handle_evaluate(args: argparse.Namespace) -> int:
                 n_reference_samples=len(reference_images),
                 n_reconstruction_samples=len(reconstructed_images),
                 frechet_distance=computed["frechet_distance"],
+                fid=computed["frechet_distance"],
                 precision=computed["precision"],
                 recall=computed["recall"],
                 coverage=computed["coverage"],
                 reconstruction_frechet_distance=computed[
                     "reconstruction_frechet_distance"
                 ],
+                reconstruction_fid=computed["reconstruction_frechet_distance"],
                 pr_k=computed["k"],
                 finite=True,
             )
