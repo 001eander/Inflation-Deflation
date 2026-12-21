@@ -325,6 +325,17 @@ class FlowTrainingTest(unittest.TestCase):
                 device="cpu",
                 inflation="iid",
             )
+        self.assertIn("sig2", str(raised.exception))
+        with self.assertRaises(FlowError) as raised:
+            train_flow(
+                train_data,
+                val_data,
+                epochs=1,
+                batch_size=4,
+                device="cpu",
+                inflation="nid",
+                sig2=1e-3,
+            )
         self.assertIn("not implemented", str(raised.exception))
         with self.assertRaises(FlowError):
             train_flow(

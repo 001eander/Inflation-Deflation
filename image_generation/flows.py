@@ -38,11 +38,16 @@ from .codec import (
     load_normalization,
     state_dict_weights_hash,
 )
-from .common import resolve_device
+from .common import config_hash, format_float, resolve_device
 from .realnvp import (
     CHECKPOINT_FORMAT,
     CHECKPOINT_VERSION,
     RealNVP,
+)
+from .updates import (
+    empirical_mean_squared_perturbation,
+    expected_mean_squared_perturbation,
+    isotropic_inflation,
 )
 
 FLOW_CHECKPOINT_FILENAME = "checkpoint_best.pt"
@@ -183,21 +188,101 @@ def normalize_dataset_name(dataset: str) -> str:
     return key
 
 
+_NOISE_SEED_MASK = (1 << 63) - 1
+
+
+def iid_val_noise_seed(noise_seed: int) -> int:
+    """Derive the deterministic validation-noise stream seed from the train seed."""
+    if isinstance(noise_seed, bool):
+        raise FlowError(f"noise_seed must be an integer, got {noise_seed!r}")
+    return (int(noise_seed) + 1) & _NOISE_SEED_MASK
+
+
+def make_iid_noise(n_samples: int, dim: int, *, noise_seed: int) -> np.ndarray:
+    """Draw deterministic standard-Gaussian IID noise on CPU (``float32``)."""
+    n = _positive_int(n_samples, "n_samples")
+    d = _positive_int(dim, "dim")
+    if isinstance(noise_seed, bool) or int(noise_seed) < 0:
+        raise FlowError(
+            f"noise_seed must be a non-negative integer, got {noise_seed!r}"
+        )
+    generator = torch.Generator(device="cpu")
+    generator.manual_seed(int(noise_seed) & _NOISE_SEED_MASK)
+    samples = torch.randn(
+        (n, d), generator=generator, dtype=torch.float32, device="cpu"
+    )
+    array = np.ascontiguousarray(samples.numpy(), dtype=np.float32)
+    if not np.all(np.isfinite(array)):
+        raise FlowError("non-finite IID noise drawn from torch generator")
+    return array
+
+
+def inflate_iid_latents(
+    latents: Any,
+    *,
+    sig2: float,
+    noise_seed: int,
+    context: str = "iid inflation",
+) -> np.ndarray:
+    """Return ``latents + sqrt(sig2) * epsilon`` with deterministic noise."""
+    variance = _finite_float(sig2, "sig2", minimum=0.0, strict=True)
+    array = _validate_latent_batch(latents, None, role="latents", context=context)
+    noise = make_iid_noise(len(array), array.shape[1], noise_seed=noise_seed)
+    inflated = np.asarray(isotropic_inflation(array, noise, variance))
+    if inflated.shape != array.shape:
+        raise FlowError(
+            f"inflated target shape mismatch in {context}: "
+            f"{tuple(inflated.shape)} vs {tuple(array.shape)}"
+        )
+    if not np.all(np.isfinite(inflated)):
+        raise FlowError(f"non-finite inflated latents in {context}")
+    return np.ascontiguousarray(inflated, dtype=np.float32)
+
+
 def default_flow_id(
     dataset: str,
     latent_dim: int,
     seed: int,
     *,
     inflation: str = "none",
+    sig2: float | None = None,
+    variance: float | None = None,
 ) -> str:
-    """Readable, stable identifier for the flow configuration."""
-    if str(inflation) != "none":
-        raise FlowError(
-            f"inflation={inflation!r} is not implemented in this ticket; "
-            "only inflation='none' (group A) is supported"
+    """Readable, stable identifier for the flow configuration.
+
+    Group A (``inflation='none'``) keeps the original ``flow_A_*`` id.
+    Positive-variance IID inflation (group B) produces ``flow_B_*_iid_sig2_*``.
+    Zero-variance IID maps to the group-A id so ``sigma2=0`` reuses A.
+    ``variance`` is an optional alias for ``sig2``.
+    """
+    if sig2 is not None and variance is not None and float(sig2) != float(variance):
+        raise FlowError(f"conflicting sig2={sig2!r} and variance={variance!r}")
+    if sig2 is None and variance is not None:
+        sig2 = variance
+    key = str(inflation)
+    dataset_token = normalize_dataset_name(dataset)
+    if key == "none":
+        if sig2 is not None:
+            value = _finite_float(sig2, "sig2", minimum=0.0)
+            if value != 0.0:
+                raise FlowError(
+                    "inflation='none' requires sig2=0 or None; use "
+                    "inflation='iid' for positive variance"
+                )
+        return f"flow_A_{dataset_token}_D{int(latent_dim)}_seed{int(seed)}"
+    if key == "iid":
+        if sig2 is None:
+            raise FlowError("inflation='iid' requires a positive sig2")
+        value = _finite_float(sig2, "sig2", minimum=0.0)
+        if value == 0.0:
+            return f"flow_A_{dataset_token}_D{int(latent_dim)}_seed{int(seed)}"
+        return (
+            f"flow_B_{dataset_token}_D{int(latent_dim)}_seed{int(seed)}"
+            f"_iid_sig2_{format_float(value)}"
         )
-    return (
-        f"flow_A_{normalize_dataset_name(dataset)}_D{int(latent_dim)}_seed{int(seed)}"
+    raise FlowError(
+        f"inflation={inflation!r} is not implemented in this ticket; "
+        "only inflation='none' (A) and 'iid' (B) are supported"
     )
 
 
@@ -340,20 +425,26 @@ def train_flow(
     dtype: torch.dtype | None = None,
     grad_clip: float | None = None,
     inflation: str = "none",
+    sig2: float | None = None,
+    variance: float | None = None,
+    noise_seed: int | None = None,
     flow_id: str | None = None,
     metadata: dict[str, Any] | None = None,
 ) -> TrainedFlow:
-    """Train a RealNVP on ``train_data`` and select by validation NLL.
+    """Train a RealNVP on clean (A) or IID-inflated (B) latent targets.
 
-    ``train_data`` / ``val_data`` are normalized latent targets shaped
-    ``(N, D)``.  Passing arbitrary target arrays is the extension point for
-    later inflation-trained groups; this ticket only implements
-    ``inflation="none"``.
+    For ``inflation='iid'`` the training target is
+    ``z + sigma_iid * epsilon`` using deterministic CPU Gaussian noise drawn
+    from ``noise_seed``; validation NLL selects the checkpoint on an
+    independently seeded IID-inflated validation set.  Measured noise energy
+    and variance, seeds, target distribution, training config hash and model id
+    are recorded in the returned metadata.
     """
-    if str(inflation) != "none":
+    inflation_name = str(inflation)
+    if inflation_name not in ("none", "iid"):
         raise FlowError(
             f"inflation={inflation!r} is not implemented in this ticket; "
-            "only inflation='none' (group A) is supported"
+            "only inflation='none' (A) and 'iid' (B) are supported"
         )
     epochs = _positive_int(epochs, "epochs")
     batch_size = _positive_int(batch_size, "batch_size")
@@ -366,6 +457,34 @@ def train_flow(
     scale_limit = _finite_float(scale_limit, "scale_limit", minimum=0.0, strict=True)
     if grad_clip is not None:
         grad_clip = _finite_float(grad_clip, "grad_clip", minimum=0.0, strict=True)
+    if noise_seed is None:
+        noise_seed_value = int(seed)
+    else:
+        if isinstance(noise_seed, bool) or int(noise_seed) < 0:
+            raise FlowError(
+                f"noise_seed must be a non-negative integer, got {noise_seed!r}"
+            )
+        noise_seed_value = int(noise_seed)
+    noise_train_seed: int | None = None
+    noise_val_seed: int | None = None
+    if sig2 is not None and variance is not None and float(sig2) != float(variance):
+        raise FlowError(f"conflicting sig2={sig2!r} and variance={variance!r}")
+    if sig2 is None and variance is not None:
+        sig2 = variance
+    sig2_ref = 0.0
+    if inflation_name == "iid":
+        if sig2 is None:
+            raise FlowError("inflation='iid' requires a positive sig2")
+        sig2_ref = _finite_float(sig2, "sig2", minimum=0.0, strict=True)
+        noise_train_seed = noise_seed_value
+        noise_val_seed = iid_val_noise_seed(noise_seed_value)
+    elif sig2 is not None:
+        value = _finite_float(sig2, "sig2", minimum=0.0)
+        if value != 0.0:
+            raise FlowError(
+                "inflation='none' requires sig2=0 or None; use inflation='iid' "
+                "for positive variance"
+            )
 
     context = f"train_flow seed={seed}"
     train_target = _validate_latent_batch(
@@ -377,6 +496,97 @@ def train_flow(
     val_target = _validate_latent_batch(
         val_data, inferred_dim, role="val_data", context=context
     )
+
+    sig2_actual = 0.0
+    actual_directional_variance = 0.0
+    empirical_variance_per_dim = 0.0
+    empirical_energy = 0.0
+    expected_energy = 0.0
+    val_empirical_energy = 0.0
+    val_expected_energy = 0.0
+    noise_applied = False
+    target_distribution = "normalized_train_latents"
+    val_target_distribution = "normalized_val_latents"
+    fit_train = train_target
+    fit_val = val_target
+    if inflation_name == "iid":
+        assert noise_train_seed is not None and noise_val_seed is not None
+        train_noise = make_iid_noise(
+            len(train_target), inferred_dim, noise_seed=noise_train_seed
+        )
+        val_noise = make_iid_noise(
+            len(val_target), inferred_dim, noise_seed=noise_val_seed
+        )
+        inflated_train = np.asarray(
+            isotropic_inflation(train_target, train_noise, sig2_ref)
+        )
+        inflated_val = np.asarray(isotropic_inflation(val_target, val_noise, sig2_ref))
+        if not np.all(np.isfinite(inflated_train)):
+            raise FlowError(f"non-finite IID-inflated train_data ({context})")
+        if not np.all(np.isfinite(inflated_val)):
+            raise FlowError(f"non-finite IID-inflated val_data ({context})")
+        fit_train = np.ascontiguousarray(inflated_train, dtype=np.float32)
+        fit_val = np.ascontiguousarray(inflated_val, dtype=np.float32)
+        if not np.all(np.isfinite(fit_train)) or not np.all(np.isfinite(fit_val)):
+            raise FlowError(
+                f"non-finite inflated targets after float32 cast ({context})"
+            )
+        train_perturbation = fit_train.astype(np.float64) - train_target.astype(
+            np.float64
+        )
+        val_perturbation = fit_val.astype(np.float64) - val_target.astype(np.float64)
+        sig2_actual = float(sig2_ref)
+        actual_directional_variance = float(sig2_ref)
+        empirical_variance_per_dim = float(np.mean(train_perturbation**2))
+        empirical_energy = float(
+            empirical_mean_squared_perturbation(train_perturbation)
+        )
+        expected_energy = float(
+            expected_mean_squared_perturbation(inferred_dim, 0, sig2_ref, "iid")
+        )
+        val_empirical_energy = float(
+            empirical_mean_squared_perturbation(val_perturbation)
+        )
+        val_expected_energy = float(
+            expected_mean_squared_perturbation(inferred_dim, 0, sig2_ref, "iid")
+        )
+        for label, value in (
+            ("empirical_variance_per_dim", empirical_variance_per_dim),
+            ("empirical_mean_squared_perturbation", empirical_energy),
+            ("expected_mean_squared_perturbation", expected_energy),
+            ("val_empirical_mean_squared_perturbation", val_empirical_energy),
+            ("val_expected_mean_squared_perturbation", val_expected_energy),
+        ):
+            if not np.isfinite(value):
+                raise FlowError(f"non-finite {label} in IID inflation ({context})")
+        noise_applied = True
+        target_distribution = (
+            f"iid_inflated_normalized_train_latents_sig2_{format_float(sig2_ref)}"
+        )
+        val_target_distribution = target_distribution
+
+    training_config: dict[str, Any] = {
+        "dim": inferred_dim,
+        "n_layers": int(n_layers),
+        "hidden_dim": int(hidden_dim),
+        "activation": str(activation),
+        "scale_limit": float(scale_limit),
+        "epochs": int(epochs),
+        "max_steps": None if max_steps is None else int(max_steps),
+        "batch_size": int(batch_size),
+        "learning_rate": float(learning_rate),
+        "weight_decay": float(weight_decay),
+        "grad_clip": None if grad_clip is None else float(grad_clip),
+        "seed": int(seed),
+        "inflation": inflation_name,
+        "sig2_ref": float(sig2_ref),
+        "sig2_actual": float(sig2_actual),
+        "noise_seed": int(noise_seed_value),
+        "noise_train_seed": noise_train_seed,
+        "noise_val_seed": noise_val_seed,
+        "target_distribution": target_distribution,
+    }
+    training_config_hash = config_hash(training_config)
 
     resolved_device = resolve_device(device)
     model = RealNVP(
@@ -406,19 +616,19 @@ def train_flow(
     for epoch in range(1, epochs + 1):
         epoch_started = time.perf_counter()
         permutation = torch.randperm(
-            len(train_target), generator=shuffle_generator
+            len(fit_train), generator=shuffle_generator
         ).numpy()
         model.train()
         loss_sum = 0.0
         seen = 0
         epoch_steps = 0
-        for start in range(0, len(train_target), batch_size):
+        for start in range(0, len(fit_train), batch_size):
             if max_steps is not None and global_steps >= max_steps:
                 stop = True
                 break
             indices = permutation[start : start + batch_size]
             batch = torch.from_numpy(
-                np.ascontiguousarray(train_target[indices], dtype=np.float32)
+                np.ascontiguousarray(fit_train[indices], dtype=np.float32)
             ).to(device=resolved_device, dtype=_model_dtype(model))
             optimizer.zero_grad(set_to_none=True)
             log_prob = model.log_prob(batch)
@@ -465,7 +675,7 @@ def train_flow(
             raise FlowError(f"non-finite epoch train NLL at epoch {epoch} ({context})")
         val_nll = _evaluate_nll(
             model,
-            val_target,
+            fit_val,
             batch_size=batch_size,
             device=resolved_device,
             context=f"{context} epoch {epoch} validation",
@@ -505,12 +715,20 @@ def train_flow(
     extra = dict(metadata or {})
     if flow_id is not None:
         extra["flow_id"] = str(flow_id)
+    group = str(extra.get("group") or ("A" if inflation_name == "none" else "B"))
+    flow_id_value = extra.get("flow_id")
+    model_id = (
+        f"{flow_id_value}_{training_config_hash[:8]}_{weights_hash[:8]}"
+        if flow_id_value
+        else f"flow_{training_config_hash[:8]}_{weights_hash[:8]}"
+    )
     training_fields: dict[str, Any] = {
         "format_version": 1,
         "weights_hash": weights_hash,
         "architecture": model.config,
         "dim": inferred_dim,
         "n_params": n_params,
+        "group": group,
         "best_epoch": int(best_epoch),
         "best_val_nll_per_dim": float(best_val),
         "epochs": epochs,
@@ -521,7 +739,25 @@ def train_flow(
         "weight_decay": weight_decay,
         "grad_clip": grad_clip,
         "seed": int(seed),
-        "inflation": str(inflation),
+        "inflation": inflation_name,
+        "sig2_ref": float(sig2_ref),
+        "sig2_actual": float(sig2_actual),
+        "actual_directional_variance": float(actual_directional_variance),
+        "empirical_variance_per_dim": float(empirical_variance_per_dim),
+        "empirical_mean_squared_perturbation": float(empirical_energy),
+        "expected_mean_squared_perturbation": float(expected_energy),
+        "val_empirical_mean_squared_perturbation": float(val_empirical_energy),
+        "val_expected_mean_squared_perturbation": float(val_expected_energy),
+        "noise_applied": bool(noise_applied),
+        "noise_seed": int(noise_seed_value),
+        "noise_train_seed": noise_train_seed,
+        "noise_val_seed": noise_val_seed,
+        "target_distribution": target_distribution,
+        "val_target_distribution": val_target_distribution,
+        "training_config": training_config,
+        "training_config_hash": training_config_hash,
+        "config_hash": training_config_hash,
+        "model_id": model_id,
         "validation_metric": "val_nll_per_dim",
         "train_seconds": train_seconds,
         "dtype": str(_model_dtype(model)).replace("torch.", ""),
@@ -962,8 +1198,11 @@ __all__ = [
     "default_flow_id",
     "flow_nll_per_dim",
     "flow_score",
+    "iid_val_noise_seed",
+    "inflate_iid_latents",
     "load_codec_artifacts",
     "load_flow",
+    "make_iid_noise",
     "normalize_dataset_name",
     "save_flow_checkpoint",
     "train_flow",
