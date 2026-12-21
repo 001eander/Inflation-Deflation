@@ -13,6 +13,7 @@ shared codec/flow/base/y-batch identifiers.
 
 from __future__ import annotations
 
+import importlib.metadata
 import json
 import os
 from pathlib import Path
@@ -29,6 +30,16 @@ from .common import (
     utc_now,
 )
 from .data import DEFAULT_DATA_ROOT, SPLIT_SEED, VAL_FRACTION
+from .features import (
+    CIFAR10_INCEPTION_EXTRACTOR_ID,
+    INCEPTION_FEATURE_DIM,
+    INCEPTION_FEATURES_LIST,
+    INCEPTION_MODEL_NAME,
+    INCEPTION_WEIGHTS_SHA256,
+    cifar10_preprocessing_metadata,
+    cifar10_reference_set_metadata,
+    resolve_inception_weights_path,
+)
 from .flows import (
     FlowError,
     default_flow_id,
@@ -44,20 +55,36 @@ from .sampling import (
 
 PROTOCOL_SCHEMA_VERSION = 1
 PROTOCOL_NAME = "mnist_full"
+PROTOCOL_NAME_CIFAR10_FULL = "cifar10_full"
 PRESET_MNIST_FULL = "mnist-full"
+PRESET_CIFAR10_FULL = "cifar10-full"
 MNIST_FULL_DIMS: tuple[int, ...] = (16, 32, 64)
 MNIST_FULL_SEEDS: tuple[int, ...] = (0, 1, 2)
 MNIST_FULL_ALPHAS: tuple[float, ...] = (0.0, 0.25, 0.5, 1.0)
 MNIST_FULL_MATCH_MODES: tuple[str, ...] = ("matched_energy", "matched_variance")
 MNIST_FULL_INITIAL_VARIANCES: tuple[float, ...] = (0.0, 1e-4, 1e-3, 1e-2, 1e-1)
+CIFAR10_FULL_DIMS: tuple[int, ...] = (32, 128, 512)
+CIFAR10_FULL_SEEDS: tuple[int, ...] = (0, 1, 2)
+CIFAR10_FULL_ALPHAS: tuple[float, ...] = (0.0, 0.25, 0.5, 1.0)
+CIFAR10_FULL_MATCH_MODES: tuple[str, ...] = (
+    "matched_energy",
+    "matched_variance",
+)
+CIFAR10_FULL_INITIAL_VARIANCES: tuple[float, ...] = (0.0, 1e-4, 1e-3, 1e-2, 1e-1)
 DEFAULT_EVALUATION_SAMPLES = 1024
 DEFAULT_GEOMETRY_K_VALUES: tuple[int, ...] = (16, 32, 64)
 DEFAULT_GEOMETRY_REFERENCE_K = 64
 DEFAULT_GEOMETRY_ROUNDING_RULE = "round"
 DEFAULT_EXTRACTOR_ID = "mnist_cnn_v1"
+DEFAULT_CIFAR10_EXTRACTOR_ID = CIFAR10_INCEPTION_EXTRACTOR_ID
 DEFAULT_EXTRACTOR_PREPROCESSING = (
     "MNIST single-channel normalization mean=0.1307 std=0.3081; frozen "
     "mnist_cnn_v1 small CNN classifier features (128-d penultimate layer)"
+)
+DEFAULT_CIFAR10_EXTRACTOR_PREPROCESSING = (
+    "CIFAR-10 RGB 3x32x32 float32 in [0, 1] converted with "
+    "uint8(rint(clip(x, 0, 1) * 255)), then frozen torch-fidelity "
+    "FeatureExtractorInceptionV3 (inception-v3, 2048-d) with local weights only"
 )
 METRIC_FIELDS: tuple[str, ...] = (
     "frechet_distance",
@@ -106,6 +133,13 @@ DEFAULT_TRAINING: dict[str, Any] = {
     "max_val_samples": None,
     "max_test_samples": None,
     "eval_memory_check": False,
+}
+DEFAULT_CIFAR10_TRAINING: dict[str, Any] = {
+    **DEFAULT_TRAINING,
+    "eval_memory_check": True,
+    "memory_quantile": 0.05,
+    "memory_max_cases": 10,
+    "memory_train_samples": None,
 }
 DEFAULT_GEOMETRY_CONFIG: dict[str, Any] = {
     "rounding_rule": DEFAULT_GEOMETRY_ROUNDING_RULE,
@@ -246,11 +280,13 @@ def _json_safe(value: Any) -> Any:
 # ---------------------------------------------------------------------------
 
 
-def find_pilot_summary(analysis_root: Path | str) -> Path | None:
+def find_pilot_summary(
+    analysis_root: Path | str, *, dataset: str = "mnist"
+) -> Path | None:
     root = Path(analysis_root)
     if not root.is_dir():
         return None
-    candidates = sorted(root.glob("pilot_mnist_*/summary.json"))
+    candidates = sorted(root.glob(f"pilot_{dataset}_*/summary.json"))
     for candidate in candidates:
         try:
             doc = json.loads(candidate.read_text(encoding="utf-8"))
@@ -258,7 +294,7 @@ def find_pilot_summary(analysis_root: Path | str) -> Path | None:
             continue
         if (
             isinstance(doc, dict)
-            and doc.get("dataset") == "mnist"
+            and doc.get("dataset") == dataset
             and isinstance(doc.get("recommendation"), dict)
         ):
             return candidate
@@ -312,8 +348,34 @@ def _source_entry(source: str, raw: Any = None, **extra: Any) -> dict[str, Any]:
     return entry
 
 
-def build_mnist_protocol(
+def _inception_library_versions() -> dict[str, str]:
+    def _version(name: str) -> str:
+        try:
+            return str(importlib.metadata.version(name))
+        except Exception:  # noqa: BLE001 - optional metadata
+            return "unknown"
+
+    return {
+        "torch_fidelity": _version("torch-fidelity"),
+        "torch": _version("torch"),
+        "torchvision": _version("torchvision"),
+    }
+
+
+def _build_protocol(
     *,
+    dataset: str,
+    preset: str,
+    protocol_name: str,
+    default_dims: tuple[int, ...],
+    default_seeds: tuple[int, ...],
+    default_match_modes: tuple[str, ...],
+    default_alphas: tuple[float, ...],
+    initial_variances: tuple[float, ...],
+    default_extractor_id: str,
+    default_extractor_doc: dict[str, Any],
+    default_training: dict[str, Any],
+    default_evaluation_samples: int = DEFAULT_EVALUATION_SAMPLES,
     dims: Any = None,
     seeds: Any = None,
     variances: Any = None,
@@ -332,10 +394,13 @@ def build_mnist_protocol(
     training: dict[str, Any] | None = None,
     pilot_summary: Path | str | None = None,
     analysis_root: Path | str | None = None,
-    extractor_id: str = DEFAULT_EXTRACTOR_ID,
+    extractor_id: str | None = None,
     runtime_overrides: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Build the locked MNIST full protocol from defaults and overrides."""
+    """Build a locked full-mechanism protocol for MNIST or CIFAR-10."""
+    resolved_extractor_id = (
+        default_extractor_id if extractor_id is None else str(extractor_id)
+    )
     dims_source = _source_entry(
         "cli_override" if dims is not None else "protocol_default", dims
     )
@@ -347,28 +412,27 @@ def build_mnist_protocol(
         match_modes,
     )
     alphas_source = _source_entry(
-        "cli_override" if alphas is not None else "protocol_default", alphas
+        "cli_override" if alphas is not None else "protocol_default",
+        alphas,
     )
-    resolved_dims = parse_int_list(dims, name="dims", default=MNIST_FULL_DIMS)
+    resolved_dims = parse_int_list(dims, name="dims", default=default_dims)
     resolved_seeds = parse_int_list(
-        seeds, name="seeds", default=MNIST_FULL_SEEDS, minimum=0
+        seeds, name="seeds", default=default_seeds, minimum=0
     )
-    resolved_match_modes = parse_match_modes(
-        match_modes, default=MNIST_FULL_MATCH_MODES
-    )
-    resolved_alphas = parse_alpha_list(alphas, default=MNIST_FULL_ALPHAS)
+    resolved_match_modes = parse_match_modes(match_modes, default=default_match_modes)
+    resolved_alphas = parse_alpha_list(alphas, default=default_alphas)
 
     pilot_reference: dict[str, Any] | None = None
     candidate_path: Path | None = None
     if pilot_summary is not None:
         candidate_path = Path(pilot_summary)
     elif analysis_root is not None:
-        candidate_path = find_pilot_summary(analysis_root)
+        candidate_path = find_pilot_summary(analysis_root, dataset=dataset)
     if candidate_path is not None:
         pilot_reference = read_pilot_reference(candidate_path)
 
     if variances is not None:
-        resolved_variances = parse_variances(variances)
+        resolved_variances = parse_variances(variances, default=initial_variances)
         variances_source = _source_entry(
             "cli_override", variances, selected=list(resolved_variances)
         )
@@ -393,10 +457,10 @@ def build_mnist_protocol(
             selected=list(resolved_variances),
         )
     else:
-        resolved_variances = parse_variances(None)
+        resolved_variances = parse_variances(None, default=initial_variances)
         variances_source = _source_entry(
             "initial_grid",
-            list(MNIST_FULL_INITIAL_VARIANCES),
+            list(initial_variances),
             selected=list(resolved_variances),
         )
 
@@ -428,7 +492,7 @@ def build_mnist_protocol(
             value=resolved_n_samples,
         )
     else:
-        resolved_n_samples = DEFAULT_EVALUATION_SAMPLES
+        resolved_n_samples = int(default_evaluation_samples)
         n_samples_source = {
             "source": "protocol_default",
             "value": resolved_n_samples,
@@ -475,7 +539,7 @@ def build_mnist_protocol(
     if not np.isfinite(val_fraction) or not 0.0 < float(val_fraction) < 1.0:
         raise ProtocolError(f"val_fraction must be in (0, 1), got {val_fraction!r}")
 
-    training_config = dict(DEFAULT_TRAINING)
+    training_config = dict(default_training)
     if training:
         training_config.update(_json_safe(training))
     # Keep evaluation-related settings consistent with the locked training dict.
@@ -531,6 +595,38 @@ def build_mnist_protocol(
         "metric_aliases": dict(METRIC_ALIASES),
         "nll_policy": dict(NLL_POLICY),
     }
+    if dataset == "cifar10":
+        memory_quantile = float(training_config.get("memory_quantile", 0.05))
+        if (
+            not np.isfinite(memory_quantile)
+            or memory_quantile < 0.0
+            or memory_quantile > 1.0
+        ):
+            raise ProtocolError(
+                f"memory_quantile must be in [0, 1], got {memory_quantile!r}"
+            )
+        memory_max_cases = int(training_config.get("memory_max_cases", 10))
+        if memory_max_cases < 0:
+            raise ProtocolError("memory_max_cases must be non-negative")
+        memory_train_samples = training_config.get("memory_train_samples")
+        if memory_train_samples is not None and int(memory_train_samples) < 1:
+            raise ProtocolError("memory_train_samples must be positive or None")
+        evaluation.update(
+            {
+                "memory_quantile": memory_quantile,
+                "memory_max_cases": memory_max_cases,
+                "memory_train_samples": (
+                    None if memory_train_samples is None else int(memory_train_samples)
+                ),
+            }
+        )
+    dataset_label = "MNIST" if dataset == "mnist" else "CIFAR-10"
+    grid_text = ",".join(format_float(float(value)) for value in initial_variances)
+    extractor_label = (
+        "mnist_cnn_v1"
+        if dataset == "mnist"
+        else "CIFAR-10 Inception-v3 (torch-fidelity, local weights)"
+    )
     rationale = [
         (
             "Validation split is used for variance/geometry/noise-strength "
@@ -538,7 +634,7 @@ def build_mnist_protocol(
             "the explicit --evaluate-test flag."
         ),
         (
-            "Initial variance grid is 0,1e-4,1e-3,1e-2,1e-1; a pilot "
+            f"Initial {dataset_label} variance grid is {grid_text}; a pilot "
             "recommendation is referenced when available, and explicit CLI "
             "overrides are recorded with their source."
         ),
@@ -549,8 +645,9 @@ def build_mnist_protocol(
             "queries by sample ID."
         ),
         (
-            "A single frozen mnist_cnn_v1 extractor, shared codec per (D, seed), "
-            "and shared base/flow/y batches keep all group comparisons paired."
+            f"A single frozen {extractor_label} extractor, shared codec per "
+            "(D, seed), and shared base/flow/y batches keep all group "
+            "comparisons paired."
         ),
         (
             "NLL is compared only within the same target distribution and is "
@@ -585,11 +682,23 @@ def build_mnist_protocol(
         "git_commit": git_commit(),
         "locked_at": utc_now(),
     }
+    extractor_doc = dict(default_extractor_doc)
+    extractor_doc.update(
+        {
+            "id": resolved_extractor_id,
+            "name": resolved_extractor_id,
+            "source": (
+                "cli_override"
+                if resolved_extractor_id != default_extractor_id
+                else "protocol_default"
+            ),
+        }
+    )
     protocol: dict[str, Any] = {
         "schema_version": PROTOCOL_SCHEMA_VERSION,
-        "protocol_name": PROTOCOL_NAME,
-        "preset": PRESET_MNIST_FULL,
-        "dataset": "mnist",
+        "protocol_name": protocol_name,
+        "preset": preset,
+        "dataset": dataset,
         "dims": resolved_dims,
         "dims_source": dims_source,
         "seeds": resolved_seeds,
@@ -600,15 +709,7 @@ def build_mnist_protocol(
         "match_modes_source": match_modes_source,
         "alphas": resolved_alphas,
         "alphas_source": alphas_source,
-        "extractor": {
-            "id": str(extractor_id),
-            "name": str(extractor_id),
-            "version": "1.0",
-            "feature_dim": 128,
-            "preprocessing": DEFAULT_EXTRACTOR_PREPROCESSING,
-            "training_split": "train",
-            "checkpoint_selection_split": "val",
-        },
+        "extractor": extractor_doc,
         "split": split,
         "geometry": geometry,
         "geometry_source": geometry_source,
@@ -619,6 +720,159 @@ def build_mnist_protocol(
         "selection": selection,
     }
     return _json_safe(protocol)
+
+
+def build_mnist_protocol(
+    *,
+    dims: Any = None,
+    seeds: Any = None,
+    variances: Any = None,
+    match_modes: Any = None,
+    alphas: Any = None,
+    n_samples: int | None = None,
+    geometry_k_values: Any = None,
+    geometry_reference_k: int | None = None,
+    rounding_rule: str = DEFAULT_GEOMETRY_ROUNDING_RULE,
+    val_quantile: float = 0.95,
+    relative_tolerance: float = 1e-6,
+    twonn_bootstrap: int = 200,
+    split_seed: int = SPLIT_SEED,
+    val_fraction: float = VAL_FRACTION,
+    data_root: Path | str = DEFAULT_DATA_ROOT,
+    training: dict[str, Any] | None = None,
+    pilot_summary: Path | str | None = None,
+    analysis_root: Path | str | None = None,
+    extractor_id: str = DEFAULT_EXTRACTOR_ID,
+    runtime_overrides: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Build the locked MNIST full protocol from defaults and overrides."""
+    return _build_protocol(
+        dataset="mnist",
+        preset=PRESET_MNIST_FULL,
+        protocol_name=PROTOCOL_NAME,
+        default_dims=MNIST_FULL_DIMS,
+        default_seeds=MNIST_FULL_SEEDS,
+        default_match_modes=MNIST_FULL_MATCH_MODES,
+        default_alphas=MNIST_FULL_ALPHAS,
+        initial_variances=MNIST_FULL_INITIAL_VARIANCES,
+        default_extractor_id=DEFAULT_EXTRACTOR_ID,
+        default_extractor_doc={
+            "version": "1.0",
+            "feature_dim": 128,
+            "preprocessing": DEFAULT_EXTRACTOR_PREPROCESSING,
+            "training_split": "train",
+            "checkpoint_selection_split": "val",
+        },
+        default_training=DEFAULT_TRAINING,
+        default_evaluation_samples=DEFAULT_EVALUATION_SAMPLES,
+        dims=dims,
+        seeds=seeds,
+        variances=variances,
+        match_modes=match_modes,
+        alphas=alphas,
+        n_samples=n_samples,
+        geometry_k_values=geometry_k_values,
+        geometry_reference_k=geometry_reference_k,
+        rounding_rule=rounding_rule,
+        val_quantile=val_quantile,
+        relative_tolerance=relative_tolerance,
+        twonn_bootstrap=twonn_bootstrap,
+        split_seed=split_seed,
+        val_fraction=val_fraction,
+        data_root=data_root,
+        training=training,
+        pilot_summary=pilot_summary,
+        analysis_root=analysis_root,
+        extractor_id=extractor_id,
+        runtime_overrides=runtime_overrides,
+    )
+
+
+def build_cifar10_protocol(
+    *,
+    dims: Any = None,
+    seeds: Any = None,
+    variances: Any = None,
+    match_modes: Any = None,
+    alphas: Any = None,
+    n_samples: int | None = None,
+    geometry_k_values: Any = None,
+    geometry_reference_k: int | None = None,
+    rounding_rule: str = DEFAULT_GEOMETRY_ROUNDING_RULE,
+    val_quantile: float = 0.95,
+    relative_tolerance: float = 1e-6,
+    twonn_bootstrap: int = 200,
+    split_seed: int = SPLIT_SEED,
+    val_fraction: float = VAL_FRACTION,
+    data_root: Path | str = DEFAULT_DATA_ROOT,
+    training: dict[str, Any] | None = None,
+    pilot_summary: Path | str | None = None,
+    analysis_root: Path | str | None = None,
+    extractor_id: str | None = None,
+    inception_weights: Path | str | None = None,
+    runtime_overrides: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Build the locked CIFAR-10 full protocol with fixed Inception contract."""
+    resolved_extractor_id = (
+        DEFAULT_CIFAR10_EXTRACTOR_ID if extractor_id is None else str(extractor_id)
+    )
+    weights_path = resolve_inception_weights_path(inception_weights)
+    library = _inception_library_versions()
+    extractor_doc = {
+        "version": "1.0",
+        "extractor_type": "inception_v3",
+        "feature_dim": INCEPTION_FEATURE_DIM,
+        "model_name": INCEPTION_MODEL_NAME,
+        "backend": "torch-fidelity",
+        "features_list": list(INCEPTION_FEATURES_LIST),
+        "weights_path": str(weights_path),
+        "weights_sha256": INCEPTION_WEIGHTS_SHA256,
+        "expected_weights_sha256": INCEPTION_WEIGHTS_SHA256,
+        "torch_fidelity_version": library["torch_fidelity"],
+        "library": library,
+        "preprocessing": cifar10_preprocessing_metadata(),
+        "preprocessing_description": DEFAULT_CIFAR10_EXTRACTOR_PREPROCESSING,
+        "reference_set": cifar10_reference_set_metadata(),
+        "training_split": "train",
+        "checkpoint_selection_split": "val",
+        "local_weights_only": True,
+        "allow_auto_download": False,
+        "fixed": True,
+    }
+    return _build_protocol(
+        dataset="cifar10",
+        preset=PRESET_CIFAR10_FULL,
+        protocol_name=PROTOCOL_NAME_CIFAR10_FULL,
+        default_dims=CIFAR10_FULL_DIMS,
+        default_seeds=CIFAR10_FULL_SEEDS,
+        default_match_modes=CIFAR10_FULL_MATCH_MODES,
+        default_alphas=CIFAR10_FULL_ALPHAS,
+        initial_variances=CIFAR10_FULL_INITIAL_VARIANCES,
+        default_extractor_id=DEFAULT_CIFAR10_EXTRACTOR_ID,
+        default_extractor_doc=extractor_doc,
+        default_training=DEFAULT_CIFAR10_TRAINING,
+        default_evaluation_samples=DEFAULT_EVALUATION_SAMPLES,
+        dims=dims,
+        seeds=seeds,
+        variances=variances,
+        match_modes=match_modes,
+        alphas=alphas,
+        n_samples=n_samples,
+        geometry_k_values=geometry_k_values,
+        geometry_reference_k=geometry_reference_k,
+        rounding_rule=rounding_rule,
+        val_quantile=val_quantile,
+        relative_tolerance=relative_tolerance,
+        twonn_bootstrap=twonn_bootstrap,
+        split_seed=split_seed,
+        val_fraction=val_fraction,
+        data_root=data_root,
+        training=training,
+        pilot_summary=pilot_summary,
+        analysis_root=analysis_root,
+        extractor_id=resolved_extractor_id,
+        runtime_overrides=runtime_overrides,
+    )
 
 
 def validate_protocol(protocol: Any) -> dict[str, Any]:
@@ -642,9 +896,26 @@ def validate_protocol(protocol: Any) -> dict[str, Any]:
     missing = [key for key in required if key not in protocol]
     if missing:
         raise ProtocolError(f"protocol is missing required keys: {missing}")
-    if protocol.get("dataset") != "mnist":
+    protocol_name = str(protocol.get("protocol_name"))
+    dataset_by_protocol = {
+        PROTOCOL_NAME: "mnist",
+        PROTOCOL_NAME_CIFAR10_FULL: "cifar10",
+    }
+    expected_dataset = dataset_by_protocol.get(protocol_name)
+    if expected_dataset is None:
+        raise ProtocolError(f"unsupported protocol_name={protocol_name!r}")
+    expected_preset = (
+        PRESET_MNIST_FULL if expected_dataset == "mnist" else PRESET_CIFAR10_FULL
+    )
+    if protocol.get("dataset") != expected_dataset:
         raise ProtocolError(
-            f"MNIST full protocol requires dataset='mnist', got {protocol.get('dataset')!r}"
+            f"protocol {protocol_name!r} requires dataset={expected_dataset!r}, "
+            f"got {protocol.get('dataset')!r}"
+        )
+    if "preset" in protocol and str(protocol.get("preset")) != expected_preset:
+        raise ProtocolError(
+            f"protocol {protocol_name!r} requires preset={expected_preset!r}, "
+            f"got {protocol.get('preset')!r}"
         )
     if int(protocol.get("schema_version", -1)) != PROTOCOL_SCHEMA_VERSION:
         raise ProtocolError(
@@ -673,9 +944,21 @@ def validate_protocol(protocol: Any) -> dict[str, Any]:
         raise ProtocolError("protocol variances must be sorted and include 0")
     try:
         match_modes = parse_match_modes(
-            protocol.get("match_modes"), default=MNIST_FULL_MATCH_MODES
+            protocol.get("match_modes"),
+            default=(
+                MNIST_FULL_MATCH_MODES
+                if expected_dataset == "mnist"
+                else CIFAR10_FULL_MATCH_MODES
+            ),
         )
-        alphas = parse_alpha_list(protocol.get("alphas"), default=MNIST_FULL_ALPHAS)
+        alphas = parse_alpha_list(
+            protocol.get("alphas"),
+            default=(
+                MNIST_FULL_ALPHAS
+                if expected_dataset == "mnist"
+                else CIFAR10_FULL_ALPHAS
+            ),
+        )
     except ProtocolError as exc:
         raise ProtocolError(f"invalid protocol match_modes/alphas: {exc}") from exc
     if match_modes != protocol.get("match_modes"):
@@ -690,6 +973,13 @@ def validate_protocol(protocol: Any) -> dict[str, Any]:
     split = protocol.get("split")
     if not isinstance(split, dict) or split.get("selection_split") != "val":
         raise ProtocolError("protocol split.selection_split must be 'val'")
+    if (
+        "final_evaluation_split" in split
+        and split.get("final_evaluation_split") != "test"
+    ):
+        raise ProtocolError("protocol split.final_evaluation_split must be 'test'")
+    if "test_only_final" in split and not bool(split.get("test_only_final")):
+        raise ProtocolError("protocol split.test_only_final must be true")
     if not isinstance(protocol.get("geometry"), dict):
         raise ProtocolError("protocol geometry must be an object")
     geometry = protocol["geometry"]
@@ -701,8 +991,25 @@ def validate_protocol(protocol: Any) -> dict[str, Any]:
         raise ProtocolError("protocol geometry.reference_k must be in k_values")
     if not isinstance(protocol.get("extractor"), dict):
         raise ProtocolError("protocol extractor must be an object")
-    if not str(protocol["extractor"].get("id", "")):
+    extractor = protocol["extractor"]
+    if not str(extractor.get("id", "")):
         raise ProtocolError("protocol extractor.id must be non-empty")
+    if expected_dataset == "cifar10":
+        for key in (
+            "weights_path",
+            "weights_sha256",
+            "torch_fidelity_version",
+            "preprocessing",
+        ):
+            if not extractor.get(key):
+                raise ProtocolError(
+                    f"CIFAR-10 full protocol extractor requires non-empty {key!r}"
+                )
+        if str(extractor.get("weights_sha256")) != INCEPTION_WEIGHTS_SHA256:
+            raise ProtocolError(
+                "CIFAR-10 full protocol extractor.weights_sha256 does not match "
+                "the fixed InceptionV3 weights sha256"
+            )
     if not isinstance(protocol.get("training"), dict):
         raise ProtocolError("protocol training must be an object")
     return protocol
@@ -739,7 +1046,13 @@ def protocol_signature(protocol: dict[str, Any]) -> dict[str, Any]:
                 "selection_split": split.get("selection_split"),
                 "test_only_final": split.get("test_only_final"),
             },
-            "extractor": extractor.get("id"),
+            "extractor": {
+                "id": extractor.get("id"),
+                "weights_path": extractor.get("weights_path"),
+                "weights_sha256": extractor.get("weights_sha256"),
+                "torch_fidelity_version": extractor.get("torch_fidelity_version"),
+                "preprocessing": extractor.get("preprocessing"),
+            },
             "data_root": protocol.get("data_root"),
             "training": protocol.get("training"),
             "runtime_overrides": protocol.get("runtime_overrides", {}),
@@ -763,12 +1076,16 @@ def load_protocol(path: Path | str) -> dict[str, Any]:
     return validate_protocol(payload)
 
 
-def ensure_mnist_protocol(
-    layout: Layout, protocol: dict[str, Any]
+def ensure_protocol(
+    layout: Layout,
+    protocol: dict[str, Any],
+    *,
+    protocol_name: str | None = None,
 ) -> tuple[dict[str, Any], bool]:
     """Write ``protocol`` if unlocked; otherwise require an identical lock."""
     validate_protocol(protocol)
-    path = layout.protocol_path(PROTOCOL_NAME)
+    name = str(protocol_name or protocol.get("protocol_name") or PROTOCOL_NAME)
+    path = layout.protocol_path(name)
     if path.is_file():
         stored = load_protocol(path)
         stored_sig = protocol_signature(stored)
@@ -787,6 +1104,18 @@ def ensure_mnist_protocol(
         return stored, False
     write_protocol(path, protocol)
     return protocol, True
+
+
+def ensure_mnist_protocol(
+    layout: Layout, protocol: dict[str, Any]
+) -> tuple[dict[str, Any], bool]:
+    return ensure_protocol(layout, protocol, protocol_name=PROTOCOL_NAME)
+
+
+def ensure_cifar10_protocol(
+    layout: Layout, protocol: dict[str, Any]
+) -> tuple[dict[str, Any], bool]:
+    return ensure_protocol(layout, protocol, protocol_name=PROTOCOL_NAME_CIFAR10_FULL)
 
 
 def shard_matrix_pairs(
@@ -874,6 +1203,13 @@ def read_geometry_summary(
         "codec_id": None,
         "normalization_id": None,
         "split_id": None,
+        "n_bank": None,
+        "bank_bytes": None,
+        "bank_file_bytes": None,
+        "index_bytes": None,
+        "index_file_bytes": None,
+        "latent_bank_path": None,
+        "latent_index_path": None,
         "evaluable": False,
         "problems": [],
     }
@@ -1057,6 +1393,27 @@ def read_geometry_summary(
         except (TypeError, ValueError):
             reference_k = None
     binding = dict(geometry_doc.get("binding") or {})
+    bank_doc = (
+        geometry_doc.get("bank") if isinstance(geometry_doc.get("bank"), dict) else {}
+    )
+
+    def _as_int(value: Any) -> int | None:
+        if value is None or isinstance(value, bool):
+            return None
+        try:
+            return int(value)
+        except (TypeError, ValueError):
+            return None
+
+    n_bank = _as_int(manifest.get("n_bank", bank_doc.get("n_samples")))
+    bank_bytes = _as_int(manifest.get("bank_bytes", bank_doc.get("bank_bytes")))
+    bank_file_bytes = _as_int(
+        manifest.get("bank_file_bytes", bank_doc.get("bank_file_bytes"))
+    )
+    index_bytes = _as_int(manifest.get("index_bytes", bank_doc.get("index_bytes")))
+    index_file_bytes = _as_int(
+        manifest.get("index_file_bytes", bank_doc.get("index_file_bytes"))
+    )
     evaluable = bool(
         status == "ok"
         and not geometry_not_evaluable
@@ -1106,6 +1463,13 @@ def read_geometry_summary(
             "split_id": geometry_doc.get("split_id")
             or binding.get("split_id")
             or manifest.get("split_id"),
+            "n_bank": n_bank,
+            "bank_bytes": bank_bytes,
+            "bank_file_bytes": bank_file_bytes,
+            "index_bytes": index_bytes,
+            "index_file_bytes": index_file_bytes,
+            "latent_bank_path": str(source / "latent_bank.npy"),
+            "latent_index_path": str(source / "latent_index.pkl"),
             "evaluable": evaluable,
             "problems": problems,
         }
@@ -1190,7 +1554,7 @@ def _normalize_geometry_entry(
     return normalized
 
 
-def build_mnist_full_plan(
+def build_full_plan(
     protocol: dict[str, Any],
     *,
     geometry_by_pair: dict[tuple[int, int], dict[str, Any]] | None = None,
@@ -1204,7 +1568,7 @@ def build_mnist_full_plan(
     if split not in ("val", "test"):
         raise ProtocolError(f"unsupported split {split!r}")
     validate_protocol(protocol)
-    dataset = "mnist"
+    dataset = str(protocol.get("dataset", "mnist"))
     dims = [int(value) for value in protocol["dims"]]
     seeds = [int(value) for value in protocol["seeds"]]
     variances = sorted(float(value) for value in protocol["variances"])
@@ -1787,7 +2151,10 @@ def build_mnist_full_plan(
         )
     return {
         "schema_version": PROTOCOL_SCHEMA_VERSION,
-        "protocol_name": protocol.get("protocol_name", PROTOCOL_NAME),
+        "protocol_name": protocol.get(
+            "protocol_name",
+            PROTOCOL_NAME_CIFAR10_FULL if dataset == "cifar10" else PROTOCOL_NAME,
+        ),
         "dataset": dataset,
         "split": split,
         "n_samples": int(n_samples),
@@ -1806,6 +2173,14 @@ def build_mnist_full_plan(
             for (dim, seed), entry in sorted((geometry_by_pair or {}).items())
         },
     }
+
+
+def build_mnist_full_plan(protocol: dict[str, Any], **kwargs: Any) -> dict[str, Any]:
+    return build_full_plan(protocol, **kwargs)
+
+
+def build_cifar10_full_plan(protocol: dict[str, Any], **kwargs: Any) -> dict[str, Any]:
+    return build_full_plan(protocol, **kwargs)
 
 
 def make_full_eval_id(
@@ -1830,6 +2205,14 @@ def make_full_eval_id(
 
 
 __all__ = [
+    "CIFAR10_FULL_ALPHAS",
+    "CIFAR10_FULL_DIMS",
+    "CIFAR10_FULL_INITIAL_VARIANCES",
+    "CIFAR10_FULL_MATCH_MODES",
+    "CIFAR10_FULL_SEEDS",
+    "DEFAULT_CIFAR10_EXTRACTOR_ID",
+    "DEFAULT_CIFAR10_EXTRACTOR_PREPROCESSING",
+    "DEFAULT_CIFAR10_TRAINING",
     "DEFAULT_EVALUATION_SAMPLES",
     "DEFAULT_EXTRACTOR_ID",
     "DEFAULT_GEOMETRY_CONFIG",
@@ -1842,13 +2225,20 @@ __all__ = [
     "MNIST_FULL_MATCH_MODES",
     "MNIST_FULL_SEEDS",
     "NLL_POLICY",
+    "PRESET_CIFAR10_FULL",
     "PRESET_MNIST_FULL",
     "PROTOCOL_NAME",
+    "PROTOCOL_NAME_CIFAR10_FULL",
     "ProtocolError",
+    "build_cifar10_full_plan",
+    "build_cifar10_protocol",
+    "build_full_plan",
     "build_mnist_full_plan",
     "build_mnist_protocol",
     "discover_geometry_summaries",
+    "ensure_cifar10_protocol",
     "ensure_mnist_protocol",
+    "ensure_protocol",
     "find_pilot_summary",
     "load_protocol",
     "make_full_eval_id",

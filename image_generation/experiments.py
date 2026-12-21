@@ -48,6 +48,7 @@ from .sampling import (
 
 PRESET_MNIST_PILOT = "mnist-pilot"
 PRESET_CIFAR10_PILOT = "cifar10-pilot"
+PRESET_CIFAR10_FULL = "cifar10-full"
 MNIST_PILOT_VARIANCES: tuple[float, ...] = (0.0, 1e-4, 1e-3, 1e-2, 1e-1)
 CIFAR10_PILOT_VARIANCES: tuple[float, ...] = (0.0, 1e-4, 1e-3, 1e-2, 1e-1)
 _GROUP_ORDER = {"A": 0, "B": 1, "C": 2}
@@ -2005,6 +2006,9 @@ _FULL_TRAINING_OPTION_KEYS: tuple[str, ...] = (
     "max_val_samples",
     "max_test_samples",
     "eval_memory_check",
+    "memory_quantile",
+    "memory_max_cases",
+    "memory_train_samples",
 )
 
 
@@ -2059,6 +2063,7 @@ def _select_pair_geometry(
     seed: int,
     codec_dir: Path,
     override_dir: Path | None,
+    dataset: str = "mnist",
 ) -> dict[str, Any]:
     from .protocol import (
         discover_geometry_summaries,
@@ -2068,10 +2073,10 @@ def _select_pair_geometry(
 
     if override_dir is not None:
         summary = read_geometry_summary(
-            override_dir, dataset="mnist", dim=dim, seed=seed
+            override_dir, dataset=dataset, dim=dim, seed=seed
         )
         return summary
-    summaries = discover_geometry_summaries(layout, dataset="mnist", dim=dim, seed=seed)
+    summaries = discover_geometry_summaries(layout, dataset=dataset, dim=dim, seed=seed)
     codec_fields = _read_codec_manifest_fields(codec_dir)
     matched = summaries
     if codec_fields.get("codec_id"):
@@ -2084,7 +2089,7 @@ def _select_pair_geometry(
             matched = filtered
     selected = select_geometry_summary(matched)
     if selected is None:
-        missing = f"no geometry run found under {layout.root / 'geometry' / 'mnist' / f'D_{dim}' / f'seed_{seed}'}"
+        missing = f"no geometry run found under {layout.root / 'geometry' / dataset / f'D_{dim}' / f'seed_{seed}'}"
         return {
             "geometry_id": None,
             "geometry_dir": None,
@@ -2102,10 +2107,12 @@ def _select_pair_geometry(
     return selected
 
 
-def _dry_run_mnist_full(
+def _dry_run_full(
     options: dict[str, Any],
     protocol: dict[str, Any],
     *,
+    dataset: str,
+    preset: str,
     pairs: list[tuple[int, int]],
     output_root: Path,
     logs_root: Path,
@@ -2128,44 +2135,56 @@ def _dry_run_mnist_full(
         print(f"dry_run {text}")
 
     if options.get("extractor_dir") is None:
-        emit(
-            "command: prepare-extractor --dataset mnist --name "
-            f"{extractor_id} --seed {training.get('extractor_seed', 0)} "
-            f"--split-seed {split_seed} --val-fraction {val_fraction} "
-            f"--data-root {data_root} --output-root {output_root} "
-            f"--logs-root {logs_root} --job-tag {job_tag} --worker {worker_label} "
-            f"--device {device} --skip-existing"
-        )
+        if dataset == "mnist":
+            emit(
+                "command: prepare-extractor --dataset mnist --name "
+                f"{extractor_id} --seed {training.get('extractor_seed', 0)} "
+                f"--split-seed {split_seed} --val-fraction {val_fraction} "
+                f"--data-root {data_root} --output-root {output_root} "
+                f"--logs-root {logs_root} --job-tag {job_tag} --worker {worker_label} "
+                f"--device {device} --skip-existing"
+            )
+        else:
+            weights_note = ""
+            if options.get("inception_weights") is not None:
+                weights_note = f" --inception-weights {options['inception_weights']}"
+            emit(
+                "command: prepare-extractor --dataset cifar10 --name "
+                f"{extractor_id}{weights_note} --output-root {output_root} "
+                f"--logs-root {logs_root} --job-tag {job_tag} --worker {worker_label} "
+                f"--device {device} --skip-existing"
+            )
     for dim, seed in pairs:
         emit(f"pair D={dim} seed={seed}")
         emit(
-            f"command: train-codec --dataset mnist --latent-dim {dim} --seed {seed} "
-            f"--codec-dir {layout.codec_dir('mnist', dim, seed)} "
+            f"command: train-codec --dataset {dataset} --latent-dim {dim} "
+            f"--seed {seed} --codec-dir {layout.codec_dir(dataset, dim, seed)} "
             f"--output-root {output_root} --skip-existing"
         )
         if options.get("geometry_dir") is not None:
             emit(f"command: geometry reuse --geometry-dir {options['geometry_dir']}")
         else:
             emit(
-                f"command: geometry --dataset mnist --latent-dim {dim} --seed {seed} "
-                f"--k-list {','.join(str(k) for k in geometry['k_values'])} "
+                f"command: geometry --dataset {dataset} --latent-dim {dim} "
+                f"--seed {seed} --k-list "
+                f"{','.join(str(k) for k in geometry['k_values'])} "
                 f"--reference-k {geometry['reference_k']} "
                 f"--rounding-rule {geometry['rounding_rule']} "
                 f"--output-root {output_root} --skip-existing"
             )
         emit(
-            f"command: train-flow --dataset mnist --latent-dim {dim} --seed {seed} "
-            "--inflation none --output-root "
-            f"{output_root} --logs-root {logs_root} --job-tag {job_tag} "
+            f"command: train-flow --dataset {dataset} --latent-dim {dim} "
+            f"--seed {seed} --inflation none --output-root {output_root} "
+            f"--logs-root {logs_root} --job-tag {job_tag} "
             f"--worker {worker_label} --device {device} --skip-existing"
         )
         for variance in protocol["variances"]:
             if variance <= 0.0:
                 continue
             emit(
-                f"command: train-flow --dataset mnist --latent-dim {dim} --seed {seed} "
-                f"--inflation iid --variance {variance} --output-root {output_root} "
-                "--skip-existing"
+                f"command: train-flow --dataset {dataset} --latent-dim {dim} "
+                f"--seed {seed} --inflation iid --variance {variance} "
+                f"--output-root {output_root} --skip-existing"
             )
             emit(
                 f"command: sample/evaluate D={dim} seed={seed} variance={variance} "
@@ -2175,7 +2194,7 @@ def _dry_run_mnist_full(
             )
             for match_mode in protocol["match_modes"]:
                 emit(
-                    f"command: train-flow --dataset mnist --latent-dim {dim} "
+                    f"command: train-flow --dataset {dataset} --latent-dim {dim} "
                     f"--seed {seed} --inflation nid --variance {variance} "
                     f"--match-mode {match_mode} --output-root {output_root} "
                     "--skip-existing"
@@ -2194,29 +2213,32 @@ def _dry_run_mnist_full(
     return commands
 
 
-def run_mnist_full(options: dict[str, Any]) -> dict[str, Any]:
-    """Run the full MNIST A-F matrix, persistence and read-only summary."""
+def _run_full_experiment(
+    options: dict[str, Any], *, dataset: str, preset: str
+) -> dict[str, Any]:
+    """Run a full A-F matrix for one dataset, persistence and read-only summary."""
     from .artifacts import get_job_tag
     from .cli import main as cli_main
     from .protocol import (
-        PRESET_MNIST_FULL,
         ProtocolError,
-        build_mnist_full_plan,
+        build_cifar10_protocol,
+        build_full_plan,
         build_mnist_protocol,
-        ensure_mnist_protocol,
+        ensure_protocol,
         make_full_eval_id,
         read_geometry_summary,
         resolve_worker_config,
         shard_matrix_pairs,
     )
 
+    dataset = normalize_dataset_name(dataset)
     requested_dataset = options.get("dataset")
     if (
         requested_dataset is not None
-        and normalize_dataset_name(requested_dataset) != "mnist"
+        and normalize_dataset_name(requested_dataset) != dataset
     ):
         raise ExperimentError(
-            f"preset '{PRESET_MNIST_FULL}' supports dataset='mnist' only, "
+            f"preset '{preset}' supports dataset={dataset!r} only, "
             f"got {requested_dataset!r}"
         )
     output_root = Path(options.get("output_root", DEFAULT_OUTPUT_ROOT))
@@ -2230,12 +2252,14 @@ def run_mnist_full(options: dict[str, Any]) -> dict[str, Any]:
     split_option = str(options.get("split", "val") or "val")
     if split_option == "test" and not evaluate_test:
         raise ExperimentError(
-            "mnist-full reserves the test split for final evaluation; pass "
+            f"{preset} reserves the test split for final evaluation; pass "
             "--evaluate-test to run the explicit test evaluation stage"
         )
     layout = Layout(output_root)
     training = _full_training_options(options)
     runtime_overrides = _full_runtime_overrides(options)
+    if options.get("inception_weights") is not None:
+        runtime_overrides["inception_weights"] = str(options["inception_weights"])
     extractor_dir_arg = options.get("extractor_dir")
     if extractor_dir_arg is not None and not Path(extractor_dir_arg).is_dir():
         raise ExperimentError(
@@ -2247,26 +2271,37 @@ def run_mnist_full(options: dict[str, Any]) -> dict[str, Any]:
     geometry_dir_arg = options.get("geometry_dir")
     if geometry_dir_arg is not None and not Path(geometry_dir_arg).is_dir():
         raise ExperimentError(f"geometry directory does not exist: {geometry_dir_arg}")
+    default_extractor_id = (
+        "mnist_cnn_v1" if dataset == "mnist" else "cifar10_inception_v3"
+    )
+    extractor_id = str(options.get("extractor_id") or default_extractor_id)
 
+    protocol_common: dict[str, Any] = {
+        "dims": options.get("dims"),
+        "seeds": options.get("seeds"),
+        "variances": options.get("variances"),
+        "match_modes": options.get("match_modes"),
+        "alphas": options.get("alphas"),
+        "n_samples": options.get("n_samples"),
+        "geometry_k_values": options.get("geometry_k_values"),
+        "geometry_reference_k": options.get("geometry_reference_k"),
+        "split_seed": int(options.get("split_seed", 1224)),
+        "val_fraction": float(options.get("val_fraction", 0.1)),
+        "data_root": str(options.get("data_root") or DEFAULT_DATA_ROOT),
+        "training": training,
+        "pilot_summary": options.get("pilot_summary"),
+        "analysis_root": analysis_root,
+        "extractor_id": extractor_id,
+        "runtime_overrides": runtime_overrides,
+    }
     try:
-        candidate = build_mnist_protocol(
-            dims=options.get("dims"),
-            seeds=options.get("seeds"),
-            variances=options.get("variances"),
-            match_modes=options.get("match_modes"),
-            alphas=options.get("alphas"),
-            n_samples=options.get("n_samples"),
-            geometry_k_values=options.get("geometry_k_values"),
-            geometry_reference_k=options.get("geometry_reference_k"),
-            split_seed=int(options.get("split_seed", 1224)),
-            val_fraction=float(options.get("val_fraction", 0.1)),
-            data_root=str(options.get("data_root") or DEFAULT_DATA_ROOT),
-            training=training,
-            pilot_summary=options.get("pilot_summary"),
-            analysis_root=analysis_root,
-            extractor_id=str(options.get("extractor_id") or "mnist_cnn_v1"),
-            runtime_overrides=runtime_overrides,
-        )
+        if dataset == "mnist":
+            candidate = build_mnist_protocol(**protocol_common)
+        else:
+            candidate = build_cifar10_protocol(
+                **protocol_common,
+                inception_weights=options.get("inception_weights"),
+            )
         worker_index, num_workers = resolve_worker_config(options)
         pairs = shard_matrix_pairs(candidate, worker_index, num_workers)
     except ProtocolError as exc:
@@ -2274,9 +2309,11 @@ def run_mnist_full(options: dict[str, Any]) -> dict[str, Any]:
     worker_label = f"{worker_index}/{num_workers}"
 
     if bool(options.get("dry_run", False)):
-        commands = _dry_run_mnist_full(
+        commands = _dry_run_full(
             options,
             candidate,
+            dataset=dataset,
+            preset=preset,
             pairs=pairs,
             output_root=output_root,
             logs_root=logs_root,
@@ -2301,7 +2338,7 @@ def run_mnist_full(options: dict[str, Any]) -> dict[str, Any]:
         }
 
     try:
-        protocol, _created = ensure_mnist_protocol(layout, candidate)
+        protocol, _created = ensure_protocol(layout, candidate)
     except ProtocolError as exc:
         raise ExperimentError(str(exc)) from exc
     training = dict(protocol["training"])
@@ -2353,41 +2390,56 @@ def run_mnist_full(options: dict[str, Any]) -> dict[str, Any]:
     if extractor_dir_arg is not None:
         extractor_dir = Path(extractor_dir_arg)
     else:
-        extractor_args = [
-            "prepare-extractor",
-            "--dataset",
-            "mnist",
-            "--name",
-            extractor_id,
-            "--seed",
-            str(int(training.get("extractor_seed", 0))),
-            "--split-seed",
-            str(split_seed),
-            "--val-fraction",
-            str(val_fraction),
-            "--data-root",
-            data_root,
-            "--epochs",
-            str(int(training.get("extractor_epochs", 10))),
-            "--batch-size",
-            str(int(training.get("extractor_batch_size", 128))),
-            "--learning-rate",
-            str(float(training.get("extractor_learning_rate", 1e-3))),
-            *_remote_args(),
-            reuse_flag,
-        ]
-        _append_max_sample_flags(
-            extractor_args,
-            training,
-            prefixes={
-                "max_train_samples": "--max-train-samples",
-                "max_val_samples": "--max-val-samples",
-                "max_test_samples": "--max-test-samples",
-            },
-        )
+        if dataset == "mnist":
+            extractor_args = [
+                "prepare-extractor",
+                "--dataset",
+                "mnist",
+                "--name",
+                extractor_id,
+                "--seed",
+                str(int(training.get("extractor_seed", 0))),
+                "--split-seed",
+                str(split_seed),
+                "--val-fraction",
+                str(val_fraction),
+                "--data-root",
+                data_root,
+                "--epochs",
+                str(int(training.get("extractor_epochs", 10))),
+                "--batch-size",
+                str(int(training.get("extractor_batch_size", 128))),
+                "--learning-rate",
+                str(float(training.get("extractor_learning_rate", 1e-3))),
+                *_remote_args(),
+                reuse_flag,
+            ]
+            _append_max_sample_flags(
+                extractor_args,
+                training,
+                prefixes={
+                    "max_train_samples": "--max-train-samples",
+                    "max_val_samples": "--max-val-samples",
+                    "max_test_samples": "--max-test-samples",
+                },
+            )
+        else:
+            extractor_args = [
+                "prepare-extractor",
+                "--dataset",
+                "cifar10",
+                "--name",
+                extractor_id,
+                *_remote_args(),
+                reuse_flag,
+            ]
+            if options.get("inception_weights") is not None:
+                extractor_args.extend(
+                    ["--inception-weights", str(options["inception_weights"])]
+                )
         if _run_stage("extractor", extractor_args, "extractor") != 0:
             raise ExperimentError(
-                f"mnist-full extractor stage failed; see "
+                f"{preset} extractor stage failed; see "
                 f"{layout.extractor_dir(extractor_id)}"
             )
         extractor_dir = layout.extractor_dir(extractor_id)
@@ -2408,7 +2460,7 @@ def run_mnist_full(options: dict[str, Any]) -> dict[str, Any]:
             codec_args = [
                 "train-codec",
                 "--dataset",
-                "mnist",
+                dataset,
                 "--latent-dim",
                 str(dim),
                 "--seed",
@@ -2442,7 +2494,7 @@ def run_mnist_full(options: dict[str, Any]) -> dict[str, Any]:
                 },
             )
             code = _run_stage("codec", codec_args, pair_label)
-            codec_dir = layout.codec_dir("mnist", dim, seed)
+            codec_dir = layout.codec_dir(dataset, dim, seed)
             if code != 0 or not codec_dir.is_dir():
                 pair_failed.add((dim, seed))
                 geometry_by_pair[(dim, seed)] = {
@@ -2461,13 +2513,13 @@ def run_mnist_full(options: dict[str, Any]) -> dict[str, Any]:
                     "--geometry-dir override requires a single (D, seed) pair"
                 )
             geometry_by_pair[(dim, seed)] = read_geometry_summary(
-                Path(geometry_dir_arg), dataset="mnist", dim=dim, seed=seed
+                Path(geometry_dir_arg), dataset=dataset, dim=dim, seed=seed
             )
             continue
         geometry_args = [
             "geometry",
             "--dataset",
-            "mnist",
+            dataset,
             "--latent-dim",
             str(dim),
             "--seed",
@@ -2503,13 +2555,14 @@ def run_mnist_full(options: dict[str, Any]) -> dict[str, Any]:
             seed=seed,
             codec_dir=codec_dir,
             override_dir=None,
+            dataset=dataset,
         )
         geometry_by_pair[(dim, seed)] = summary_geometry
         if summary_geometry.get("status") not in ("ok", "not_evaluable"):
             pair_failed.add((dim, seed))
 
     # 3. Train flows: A once, IID per positive variance, NID per actual variance.
-    val_plan = build_mnist_full_plan(
+    val_plan = build_full_plan(
         protocol,
         geometry_by_pair=geometry_by_pair,
         split="val",
@@ -2552,7 +2605,7 @@ def run_mnist_full(options: dict[str, Any]) -> dict[str, Any]:
         flow_args = [
             "train-flow",
             "--dataset",
-            "mnist",
+            dataset,
             "--latent-dim",
             str(dim),
             "--seed",
@@ -2613,7 +2666,7 @@ def run_mnist_full(options: dict[str, Any]) -> dict[str, Any]:
         args = [
             "sample",
             "--dataset",
-            "mnist",
+            dataset,
             "--latent-dim",
             str(dim),
             "--seed",
@@ -2799,16 +2852,10 @@ def run_mnist_full(options: dict[str, Any]) -> dict[str, Any]:
                 alphas_batch=alphas_batch,
                 png_max_images=int(training.get("png_max_images", 16)),
             )
-            if item["kind"] == "single":
-                label = (
-                    f"{entry['group']}_D{dim}_seed{seed}_sig2_"
-                    f"{format_float(float(entry['variance']))}_split_{split_name}"
-                )
-            else:
-                label = (
-                    f"{entry['group']}_D{dim}_seed{seed}_sig2_"
-                    f"{format_float(float(entry['variance']))}_split_{split_name}"
-                )
+            label = (
+                f"{entry['group']}_D{dim}_seed{seed}_sig2_"
+                f"{format_float(float(entry['variance']))}_split_{split_name}"
+            )
             code = _run_stage("sample", args, label)
             if code == 0:
                 for sub in entries:
@@ -2831,7 +2878,7 @@ def run_mnist_full(options: dict[str, Any]) -> dict[str, Any]:
             group = str(entry["group"])
             alpha_for_id = float(entry["alpha"]) if group in ("F", "E") else None
             eval_id = make_full_eval_id(
-                dataset="mnist",
+                dataset=dataset,
                 dim=dim,
                 seed=seed,
                 flow_id=str(entry["flow_id"]),
@@ -2866,6 +2913,28 @@ def run_mnist_full(options: dict[str, Any]) -> dict[str, Any]:
                 eval_args.extend(["--extractor-id", extractor_id])
             if not bool(evaluation_cfg.get("memory_check", False)):
                 eval_args.append("--no-memory-check")
+            else:
+                if evaluation_cfg.get("memory_quantile") is not None:
+                    eval_args.extend(
+                        [
+                            "--memory-quantile",
+                            str(float(evaluation_cfg["memory_quantile"])),
+                        ]
+                    )
+                if evaluation_cfg.get("memory_max_cases") is not None:
+                    eval_args.extend(
+                        [
+                            "--memory-max-cases",
+                            str(int(evaluation_cfg["memory_max_cases"])),
+                        ]
+                    )
+                if evaluation_cfg.get("memory_train_samples") is not None:
+                    eval_args.extend(
+                        [
+                            "--memory-train-samples",
+                            str(int(evaluation_cfg["memory_train_samples"])),
+                        ]
+                    )
             eval_label = (
                 f"{group}_D{dim}_seed{seed}_flow_{entry['flow_id']}_split_{split_name}"
             )
@@ -2873,7 +2942,7 @@ def run_mnist_full(options: dict[str, Any]) -> dict[str, Any]:
 
     _run_sampling_and_evaluation(val_plan, "val")
     if evaluate_test:
-        test_plan = build_mnist_full_plan(
+        test_plan = build_full_plan(
             protocol,
             geometry_by_pair=geometry_by_pair,
             split="test",
@@ -2887,15 +2956,19 @@ def run_mnist_full(options: dict[str, Any]) -> dict[str, Any]:
     report_dir: Path | None = None
     summary_anomalies: list[dict[str, Any]] = []
     if not bool(options.get("skip_summary", False)) and num_workers == 1:
-        from .full_summary import default_full_report_tag, summarize_mnist_full
+        from .full_summary import (
+            default_full_report_tag,
+            summarize_full,
+        )
 
         report_tag = options.get("report_tag") or default_full_report_tag(
-            "mnist", "val"
+            dataset, "val"
         )
-        summary = summarize_mnist_full(
+        summary = summarize_full(
             output_root,
             analysis_root,
             protocol=protocol,
+            dataset=dataset,
             split="val",
             report_tag=report_tag,
             png_max_images=int(training.get("png_max_images", 16)),
@@ -2906,12 +2979,13 @@ def run_mnist_full(options: dict[str, Any]) -> dict[str, Any]:
             test_tag = (
                 f"{report_tag}_test"
                 if options.get("report_tag")
-                else default_full_report_tag("mnist", "test")
+                else default_full_report_tag(dataset, "test")
             )
-            test_summary = summarize_mnist_full(
+            test_summary = summarize_full(
                 output_root,
                 analysis_root,
                 protocol=protocol,
+                dataset=dataset,
                 split="test",
                 report_tag=test_tag,
                 png_max_images=int(training.get("png_max_images", 16)),
@@ -2919,8 +2993,8 @@ def run_mnist_full(options: dict[str, Any]) -> dict[str, Any]:
             summary_anomalies.extend(test_summary.get("anomalies", []))
     elif num_workers > 1:
         print(
-            "sharded mnist-full run skipped automatic summary; run "
-            "'summary --preset mnist-full' after all shards finish"
+            f"sharded {preset} run skipped automatic summary; run "
+            f"'summary --preset {preset}' after all shards finish"
         )
 
     exit_code = 0 if not failures and not summary_anomalies else 1
@@ -2939,3 +3013,13 @@ def run_mnist_full(options: dict[str, Any]) -> dict[str, Any]:
         "protocol": protocol,
         "dry_run": False,
     }
+
+
+def run_mnist_full(options: dict[str, Any]) -> dict[str, Any]:
+    """Run the full MNIST A-F matrix, persistence and read-only summary."""
+    return _run_full_experiment(options, dataset="mnist", preset="mnist-full")
+
+
+def run_cifar10_full(options: dict[str, Any]) -> dict[str, Any]:
+    """Run the full CIFAR-10 A-F matrix, persistence and read-only summary."""
+    return _run_full_experiment(options, dataset="cifar10", preset=PRESET_CIFAR10_FULL)
