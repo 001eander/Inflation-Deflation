@@ -26,6 +26,8 @@ inflation-deflation 方法与 [Manifold Flow](https://github.com/johannbrehmer/m
 
 ### 实验
 
+**课程项目** · [球面加噪拓展实验](experiments/noise/README.md)在 sphere / correlated 复现的基础上，比较加噪时机、局部强度和方向对密度估计的影响，收录 66 次训练的结果与图表。
+
 我们在多种流形上验证了该方法的有效性：
 
 | 流形 | 数据维数 | 流形维数 | `--dataset` 参数 | `--latent_distribution` 参数 |
@@ -39,6 +41,8 @@ inflation-deflation 方法与 [Manifold Flow](https://github.com/johannbrehmer/m
 | Stiefel, SO(2) | 4 | 1 | stiefel | mixture |
 
 如果要把模型用于自己的数据，需要新建一个 simulator（参考 [datasets](datasets)），并把它加入 [datasets/__init__.py](datasets/__init__.py)。MNIST 实验使用 [Manifold Flow](https://github.com/johannbrehmer/manifold-flow) 的原始实现，必要的补充见 [MNIST](MNIST)。复现论文图所需的代码见 [plotting](plotting)。
+
+**图像拓展实验** · [CIFAR-10 与 SVHN 单类异常检测](experiments/image-ood/README.md)汇总 96 次训练，比较加噪强度、目标类拟合与 M-flow 的检测表现。[阅读图文报告](experiments/image-ood/image-ood.pdf)
 
 ### 训练、评估与绘图
 

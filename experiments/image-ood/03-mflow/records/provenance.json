@@ -1,0 +1,41 @@
+{
+  "base_commit": "4ec246f907d3b948e8b78a1733f521f99a92cafe",
+  "package": "ks1-i03-mflow.zip",
+  "package_sha256": "3c41480fe2811ecf620550761139828ad92a7eedc8466a3d9b6d39afa9694de2",
+  "packaged_files": {
+    "experiments/image_data.py": "a3c910c08208c25c2a73ceb432db883d3c6f79630af2ae241b28c93587c3faa6",
+    "experiments/image_flow.py": "d0949cb5401a11a0de31b7b4489367e9cb4e530347199512cbc20af16abe0f29",
+    "experiments/image_pilot.json": "7e38bfa1f26f0f49934e3998bbbf01b89945b7346023f5f28e828556254ac772",
+    "experiments/train_image_ood.py": "806810010eeb28d8ee7d3ff477b822631c8cd4de4be5fd0d3d7f0a3e7084d6ef",
+    "experiments/image_mflow.py": "3940ff25e149dbd80f8360e31e8ebaafe8ab5e0a7126ccbe43f8356b41213469",
+    "experiments/run_i03.py": "9a481b9568272a03402c89dea5cb462d18d46e0093d73dec394ba5e72f25a563",
+    "experiments/gemini_i03.sh": "44067d3438e44a67c902fd893a59de86c893dcf6a6c8a4dd883644957c0a9ed1"
+  },
+  "local_support_files": {
+    "check_i03.py": "58df8086692ccdeecc45283bce9b3e0308c17f999b57fb634ae47a9476d5dd0d"
+  },
+  "common_config": {
+    "id_class": 1,
+    "split_seed": 1224,
+    "dim": 64,
+    "epochs_per_stage": 10,
+    "batch_size": 100,
+    "score_batch": 16,
+    "outer": "ImageFlow(48,4)",
+    "inner": "4 affine, 128 x 2",
+    "optimizer": "AdamW",
+    "learning_rate": 0.0003,
+    "weight_decay": 1e-06,
+    "schedule": "cosine per stage",
+    "normalization": "(raw-127.5)/64",
+    "torch": "2.6.0+cu124",
+    "cuda": "12.4",
+    "python": "3.11.14 (main, Feb 12 2026, 00:42:50) [Clang 21.1.4 ]",
+    "numpy": "1.23.5",
+    "gpu": "NVIDIA A800 80GB PCIe"
+  },
+  "split_and_labels_sha256": {
+    "cifar10": "c33b113ac281b7b852b03f9e35e31b7b6b9a16433230db7adc9dccb0fdc85a6b",
+    "svhn": "c24f92d44f1ab2c1818431382ed2d3608ed294684a62c39cb0f8a148c09f70c5"
+  }
+}

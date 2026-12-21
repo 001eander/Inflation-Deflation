@@ -1,0 +1,7 @@
+*.csv -text whitespace=cr-at-eol
+*.json -text
+*.md text eol=lf
+*.png binary
+*.pdf binary
+*.html text eol=lf
+*.py text eol=lf

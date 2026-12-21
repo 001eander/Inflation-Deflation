@@ -1,0 +1,25 @@
+{
+  "python": "3.11.15",
+  "numpy": "1.23.5",
+  "scipy": "1.13.1",
+  "backend": "CPU",
+  "workers": 4,
+  "elapsed_seconds": 20.232838199997786,
+  "counts": {
+    "calibration": 2000000,
+    "test": 6000000
+  },
+  "source": {
+    "run.py": "1527c57d25c065740b2eb95ff3608d6fd2e80225cadc98fe82a48a51ad387c5a",
+    "protocol.json": "61e0c085dfdc6101d97d90676302490d8e089458768a704c78f852ccd6a98551",
+    "sampler.py": "62c846588a81552c1411bf8fa165fe225cbc55d72373fc82363a9e8bbb9c9372"
+  },
+  "files": {
+    "protocol.json": "61e0c085dfdc6101d97d90676302490d8e089458768a704c78f852ccd6a98551",
+    "calibration.csv": "d6619b01e9456eb9eaf87606ac8745a1864817d5162e6227942cc84c836368d5",
+    "test.csv": "415656c6db1a4ad6e726b26b86bf3768d2dd99f607bdae282b11743c1798da64",
+    "banks.csv": "67fb5fc1ee62ab1417989b4950c351cd3b3e822d0495a107b8d043dc1307dfa3",
+    "summary.csv": "a857ebb442425e74782a96d04826ac021852b5f1ffae40ed13ea0584181552f9",
+    "selection.json": "4ecb7a5882958d2934ac23f5700e4fa946587cf1846afa1d9d0ac0b900c3021e"
+  }
+}
