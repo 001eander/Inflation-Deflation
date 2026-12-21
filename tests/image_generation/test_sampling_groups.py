@@ -807,7 +807,8 @@ class SamplingGroupsCliTest(unittest.TestCase):
         self.assertIn(str(b_fail_dir), stderr)
 
         for extra, token in (
-            (["--group", "D", "--variance", "0.001"], "not implemented"),
+            (["--group", "D"], "variance"),
+            (["--group", "Z", "--variance", "0.001"], "unsupported"),
             (["--group", "B"], "variance"),
             (["--group", "B", "--variance", "0"], "variance 0"),
             (

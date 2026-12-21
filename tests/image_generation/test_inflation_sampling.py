@@ -78,9 +78,14 @@ class IidFlowIdAndNoiseTest(unittest.TestCase):
             default_flow_id("mnist", 32, 0, inflation="iid", sig2=float("nan"))
         with self.assertRaises(FlowError):
             default_flow_id("mnist", 32, 0, inflation="none", sig2=1e-2)
-        with self.assertRaises(FlowError) as raised:
-            default_flow_id("mnist", 32, 0, inflation="nid", sig2=1e-2)
-        self.assertIn("not implemented", str(raised.exception))
+        self.assertEqual(
+            default_flow_id("mnist", 32, 0, inflation="nid", sig2=1e-2),
+            "flow_D_mnist_D32_seed0_nid_sig2_0.01",
+        )
+        self.assertEqual(
+            default_flow_id("mnist", 32, 0, inflation="nid", sig2=0.0),
+            "flow_A_mnist_D32_seed0",
+        )
 
     def test_noise_helpers_are_deterministic_and_match_isotropic_inflation(self):
         n, dim, sig2 = 512, 4, 1e-2
@@ -228,7 +233,7 @@ class IidFlowTrainingTest(unittest.TestCase):
         self.assertIn("sig2", str(raised.exception))
         with self.assertRaises(FlowError) as raised:
             train_flow(train_data, val_data, inflation="nid", sig2=0.01, **base)
-        self.assertIn("not implemented", str(raised.exception))
+        self.assertIn("tangent_basis", str(raised.exception))
 
         clean = train_flow(train_data, val_data, inflation="none", **base)
         meta = clean.metadata
@@ -568,7 +573,7 @@ class FlowCliInflationTest(unittest.TestCase):
             (["--inflation", "iid"], "sig2"),
             (["--inflation", "iid", "--variance", "-1"], "non-negative"),
             (["--inflation", "none", "--variance", "0.01"], "inflation='none'"),
-            (["--inflation", "nid", "--variance", "0.01"], "not implemented"),
+            (["--inflation", "bogus", "--variance", "0.01"], "unsupported"),
         ):
             code, _, stderr = _run_main(
                 [

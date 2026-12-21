@@ -27,6 +27,7 @@ from image_generation.artifacts import (
     verify_run,
 )
 from image_generation.codec import CodecError, load_codec
+from image_generation.commands.sample import resolve_nid_flow_binding
 from image_generation.common import (
     atomic_save_npy,
     atomic_save_npz,
@@ -43,6 +44,7 @@ from image_generation.flows import (
     FlowError,
     default_flow_id,
     normalize_dataset_name,
+    normalize_match_mode,
 )
 from image_generation.metrics import (
     MetricError,
@@ -237,11 +239,43 @@ def _resolve_request(
     if split not in ("val", "test"):
         raise FlowError(f"--split must be 'val' or 'test', got {split!r}")
     alphas = _parse_alpha_values(args.alphas)
-    flow_id = (
-        _validate_token(args.flow_id, "flow_id")
-        if args.flow_id is not None
-        else default_flow_id(dataset, latent_dim, seed, inflation="iid", sig2=sig2_ref)
-    )
+    inflation_value = getattr(args, "inflation", None)
+    inflation = "iid" if inflation_value in (None, "") else str(inflation_value)
+    if inflation not in ("iid", "nid"):
+        raise FlowError(
+            f"unsupported paired evaluation inflation={inflation!r}; expected "
+            "'iid' or 'nid'"
+        )
+    match_mode_arg = getattr(args, "match_mode", None)
+    match_mode: str | None = None
+    if inflation == "nid":
+        match_mode = normalize_match_mode(match_mode_arg)
+    if args.flow_id is not None:
+        flow_id = _validate_token(args.flow_id, "flow_id")
+    elif inflation == "nid":
+        binding = resolve_nid_flow_binding(
+            layout,
+            dataset=dataset,
+            latent_dim=latent_dim,
+            seed=seed,
+            sig2_ref=float(sig2_ref),
+            match_mode=match_mode_arg,
+            geometry_dir=(
+                Path(args.geometry_dir)
+                if getattr(args, "geometry_dir", None) is not None
+                else None
+            ),
+            geometry_id=getattr(args, "geometry_id", None),
+            codec_dir=Path(args.codec_dir)
+            if args.codec_dir is not None
+            else layout.codec_dir(dataset, latent_dim, seed),
+        )
+        flow_id = _validate_token(str(binding["flow_id"]), "flow_id")
+        match_mode = normalize_match_mode(binding.get("match_mode") or match_mode_arg)
+    else:
+        flow_id = default_flow_id(
+            dataset, latent_dim, seed, inflation="iid", sig2=sig2_ref
+        )
     base_batch_id = make_base_batch_id(latent_dim, n_samples, sample_seed)
     y_batch_id = make_y_batch_id(flow_id, base_batch_id)
     eval_id = (
@@ -284,55 +318,95 @@ def _resolve_request(
             }
         )
 
-    _add(
-        "B",
-        "B",
-        None,
-        make_sample_artifact_id("B", split),
-        make_sample_run_id(
-            "B", dataset, latent_dim, seed, sample_seed, n_samples, split
-        ),
-    )
-    _add(
-        "C",
-        "C",
-        None,
-        make_sample_artifact_id("C", split),
-        make_sample_run_id(
-            "C", dataset, latent_dim, seed, sample_seed, n_samples, split
-        ),
-    )
-    for alpha in alphas:
-        label = f"F_alpha_{format_float(alpha)}"
+    if inflation == "iid":
         _add(
-            label,
-            "F",
-            float(alpha),
-            make_sample_artifact_id("F", split, alpha=alpha),
+            "B",
+            "B",
+            None,
+            make_sample_artifact_id("B", split),
             make_sample_run_id(
-                "F",
-                dataset,
-                latent_dim,
-                seed,
-                sample_seed,
-                n_samples,
-                split,
-                alpha=alpha,
+                "B", dataset, latent_dim, seed, sample_seed, n_samples, split
             ),
         )
-    _add(
-        "pca_B",
-        "pca_B",
-        1.0,
-        make_sample_artifact_id("pca_B", split),
-        make_sample_run_id(
-            "pca_B", dataset, latent_dim, seed, sample_seed, n_samples, split
-        ),
-    )
+        _add(
+            "C",
+            "C",
+            None,
+            make_sample_artifact_id("C", split),
+            make_sample_run_id(
+                "C", dataset, latent_dim, seed, sample_seed, n_samples, split
+            ),
+        )
+        for alpha in alphas:
+            label = f"F_alpha_{format_float(alpha)}"
+            _add(
+                label,
+                "F",
+                float(alpha),
+                make_sample_artifact_id("F", split, alpha=alpha),
+                make_sample_run_id(
+                    "F",
+                    dataset,
+                    latent_dim,
+                    seed,
+                    sample_seed,
+                    n_samples,
+                    split,
+                    alpha=alpha,
+                ),
+            )
+        _add(
+            "pca_B",
+            "pca_B",
+            1.0,
+            make_sample_artifact_id("pca_B", split),
+            make_sample_run_id(
+                "pca_B", dataset, latent_dim, seed, sample_seed, n_samples, split
+            ),
+        )
+    else:
+        _add(
+            "D",
+            "D",
+            None,
+            make_sample_artifact_id("D", split),
+            make_sample_run_id(
+                "D", dataset, latent_dim, seed, sample_seed, n_samples, split
+            ),
+        )
+        for alpha in alphas:
+            label = f"E_alpha_{format_float(alpha)}"
+            _add(
+                label,
+                "E",
+                float(alpha),
+                make_sample_artifact_id("E", split, alpha=alpha),
+                make_sample_run_id(
+                    "E",
+                    dataset,
+                    latent_dim,
+                    seed,
+                    sample_seed,
+                    n_samples,
+                    split,
+                    alpha=alpha,
+                ),
+            )
+        _add(
+            "pca_D",
+            "pca_D",
+            1.0,
+            make_sample_artifact_id("pca_D", split),
+            make_sample_run_id(
+                "pca_D", dataset, latent_dim, seed, sample_seed, n_samples, split
+            ),
+        )
     coords = {
         "dataset": dataset,
         "latent_dim": latent_dim,
         "seed": seed,
+        "inflation": inflation,
+        "match_mode": match_mode,
         "sig2_ref": float(sig2_ref),
         "sample_seed": int(sample_seed),
         "n_samples": int(n_samples),
@@ -388,6 +462,8 @@ def _load_sample_target(
         "base_batch_id": coords["base_batch_id"],
         "y_batch_id": coords["y_batch_id"],
     }
+    if coords.get("inflation") is not None:
+        expected_fields["inflation"] = coords["inflation"]
     for name, expected in expected_fields.items():
         recorded = config.get(name, manifest.get({"latent_dim": "D"}.get(name, name)))
         if recorded is None or str(recorded) != str(expected):
@@ -409,6 +485,16 @@ def _load_sample_target(
             raise FlowError(
                 f"sample run {run_id} at {run_dir} alpha mismatch: expected "
                 f"{target['alpha']}, recorded {recorded_alpha!r} ({context})"
+            )
+    if coords.get("match_mode") is not None:
+        recorded_match_mode = config.get("match_mode", manifest.get("match_mode"))
+        if recorded_match_mode is not None and str(recorded_match_mode) != str(
+            coords["match_mode"]
+        ):
+            raise FlowError(
+                f"sample run {run_id} at {run_dir} match_mode mismatch: expected "
+                f"{coords['match_mode']!r}, recorded {recorded_match_mode!r} "
+                f"({context})"
             )
     generated_images = np.ascontiguousarray(
         _load_finite_array(
@@ -511,6 +597,15 @@ def _load_sample_target(
         "codec_weights_hash": config.get(
             "codec_weights_hash", manifest.get("codec_weights_hash")
         ),
+        "match_mode": config.get("match_mode", manifest.get("match_mode")),
+        "sig2_ref": config.get("sig2_ref", manifest.get("sig2_ref")),
+        "sig2_actual": config.get("sig2_actual", manifest.get("sig2_actual")),
+        "d_est": config.get("d_est", manifest.get("d_est")),
+        "d_used": config.get("d_used", manifest.get("d_used")),
+        "relative_codim": config.get("relative_codim", manifest.get("relative_codim")),
+        "flow_id": config.get("flow_id", manifest.get("flow_id")),
+        "y_batch_id": config.get("y_batch_id", manifest.get("y_batch_id")),
+        "base_batch_id": config.get("base_batch_id", manifest.get("base_batch_id")),
     }
 
 
@@ -572,6 +667,8 @@ def _handle_evaluate_paired(args: argparse.Namespace) -> int:
         "dataset": dataset,
         "latent_dim": latent_dim,
         "seed": seed,
+        "inflation": coords["inflation"],
+        "match_mode": coords["match_mode"],
         "sig2_ref": float(coords["sig2_ref"]),
         "split": split,
         "flow_id": coords["flow_id"],
@@ -625,7 +722,7 @@ def _handle_evaluate_paired(args: argparse.Namespace) -> int:
             ctx.device = resolved_device
             loaded = [_load_sample_target(target, coords) for target in targets]
             by_label = {item["label"]: item for item in loaded}
-            reference_item = by_label["B"]
+            reference_item = by_label["D" if coords["inflation"] == "nid" else "B"]
             base_sha = reference_item["base_batch_sha256"]
             if not base_sha:
                 raise FlowError(
@@ -670,7 +767,12 @@ def _handle_evaluate_paired(args: argparse.Namespace) -> int:
                         f"reconstructed_images mismatch for paired sample run "
                         f"{item['run_id']} at {item['run_dir']}"
                     )
-            geometry_rows = [item for item in loaded if item["group"] in ("F", "pca_B")]
+            geometry_group_names = (
+                ("E", "pca_D") if coords["inflation"] == "nid" else ("F", "pca_B")
+            )
+            geometry_rows = [
+                item for item in loaded if item["group"] in geometry_group_names
+            ]
             geometry_ids = {str(item["geometry_id"]) for item in geometry_rows}
             neighborhood_ids = {str(item["neighborhood_id"]) for item in geometry_rows}
             if len(geometry_ids) != 1 or None in geometry_ids or "None" in geometry_ids:
@@ -896,6 +998,15 @@ def _handle_evaluate_paired(args: argparse.Namespace) -> int:
                         "sample_run_dir": str(item["run_dir"]),
                         "sample_status": item["status"],
                         "n_samples": len(item["generated_images"]),
+                        "flow_id": item["flow_id"],
+                        "y_batch_id": item["y_batch_id"],
+                        "base_batch_id": item["base_batch_id"],
+                        "match_mode": item["match_mode"],
+                        "sig2_ref": item["sig2_ref"],
+                        "sig2_actual": item["sig2_actual"],
+                        "d_est": item["d_est"],
+                        "d_used": item["d_used"],
+                        "relative_codim": item["relative_codim"],
                         "geometry_id": item["geometry_id"],
                         "geometry_dir": (
                             None
@@ -1160,8 +1271,14 @@ def _handle_evaluate_paired(args: argparse.Namespace) -> int:
                 "dataset": dataset,
                 "D": latent_dim,
                 "seed": seed,
+                "inflation": coords["inflation"],
+                "match_mode": coords["match_mode"],
                 "flow_id": coords["flow_id"],
                 "sig2_ref": float(coords["sig2_ref"]),
+                "sig2_actual": float(
+                    reference_item["config"].get("sig2_actual", coords["sig2_ref"])
+                    or coords["sig2_ref"]
+                ),
                 "split": split,
                 "sample_seed": coords["sample_seed"],
                 "n_samples": coords["n_samples"],
@@ -1274,17 +1391,24 @@ def _handle_evaluate_paired(args: argparse.Namespace) -> int:
             else:
                 ctx.set_status(STATUS_OK, exit_code=0)
                 status_label = STATUS_OK
+            manifest_group_label = (
+                "D,E(alphas),pca_D"
+                if coords["inflation"] == "nid"
+                else "B,C,F(alphas),pca_B"
+            )
+            reference_sig2_actual = (
+                reference_item["config"].get("sig2_actual", coords["sig2_ref"])
+                or coords["sig2_ref"]
+            )
             ctx.update_manifest(
                 dataset=dataset,
                 D=latent_dim,
                 seed=seed,
-                group="B,C,F(alphas),pca_B",
-                inflation="iid",
+                group=manifest_group_label,
+                inflation=coords["inflation"],
+                match_mode=coords["match_mode"],
                 sig2_ref=float(coords["sig2_ref"]),
-                sig2_actual=float(
-                    reference_item["config"].get("sig2_actual", coords["sig2_ref"])
-                    or coords["sig2_ref"]
-                ),
+                sig2_actual=float(reference_sig2_actual),
                 split=split,
                 flow_id=coords["flow_id"],
                 sample_seed=coords["sample_seed"],
@@ -1335,6 +1459,17 @@ def register(subparsers: argparse._SubParsersAction) -> None:
     parser.add_argument("--dataset", choices=("mnist", "cifar10"), default="mnist")
     parser.add_argument("--latent-dim", type=int, default=32)
     parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument(
+        "--inflation",
+        choices=("iid", "nid"),
+        default="iid",
+        help="Sample family to evaluate: iid (B/C/F/pca_B) or nid (D/E/pca_D)",
+    )
+    parser.add_argument(
+        "--match-mode",
+        default=None,
+        help="NID variance matching mode (matched_energy or matched_variance)",
+    )
     parser.add_argument(
         "--variance",
         "--sig2",
