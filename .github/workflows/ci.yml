@@ -1,0 +1,26 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+      - explore/image-generation
+  pull_request:
+
+jobs:
+  lint-and-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+      - name: Install dependencies
+        run: uv sync --no-install-project
+      - name: Ruff check
+        run: uv run --no-sync ruff check image_generation tests
+      - name: Ruff format check
+        run: uv run --no-sync ruff format --check image_generation tests
+      - name: Unit tests
+        run: uv run --no-sync python -B -m unittest discover -s tests/image_generation -p 'test_*.py' -v

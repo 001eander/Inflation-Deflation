@@ -4,7 +4,7 @@
 
 完整规格和验收条件见 [GitHub Issue #9](https://github.com/001eander/Inflation-Deflation/issues/9)。验收以统一实验 CLI 为入口，检查数值诊断、运行清单、配对生成结果和只读报告。
 
-本实验研究在冻结的图像潜空间内，加噪训练和法向 Score 去噪能否提高无条件生成质量并维持多样性。先用合成流形和 MNIST 验证机制，最终在 CIFAR-10 上检验。以下为实验设计，图像生成效果尚未验证。
+本实验研究在冻结的图像潜空间内，加噪训练和法向 Score 去噪能否提高无条件生成质量并维持多样性。先用合成流形和 MNIST 验证机制，最终在 CIFAR-10 上检验。本文件记录实验设计与验收标准；实现、真实运行结果与结论见文末「实现与结果」。
 
 首版使用确定性 AE。后续可在同一协议下分别考察 VAE 的后验均值和 VQGAN 量化前的连续特征。使用 VQGAN 时还需评估重新量化造成的变化。
 
@@ -73,3 +73,10 @@ MNIST 用固定数字分类器的特征，CIFAR-10 用固定 Inception 特征。
 试跑后锁定正式方差范围、维数取整规则、邻域尺度、回退阈值和评估样本量。若无法可靠估计非零法空间，记录原因，保留 A–C 的结果，相关几何对照标为不可评估。
 
 诊断运行产物写入 `outputs/diagnostics/image_generation/`，只读分析产物写入 `outputs/analysis/image_generation/`。作业和运行日志遵循 [AGENTS.md](../AGENTS.md)。已有球面复现目录保持原样。
+
+## 实现与结果
+
+- 统一实验 CLI 与代码：`image_generation/`（入口 `uv run --no-sync python -m image_generation --help`）
+- 测试：`tests/image_generation/`
+- 结果报告、图与 CSV：`experiments/image-generation/README.md`
+- 只读自动报告产物：`outputs/analysis/image_generation/research_report/report.md`
