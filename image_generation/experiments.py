@@ -1901,6 +1901,8 @@ def _run_abc_pilot(
         eval_common.extend(["--extractor-dir", str(extractor_dir)])
     else:
         eval_common.extend(["--extractor-id", extractor_id])
+    if options.get("eval_memory_check") is False:
+        eval_common.append("--no-memory-check")
     eval_common = _append_reuse_flags(eval_common, force=force)
 
     eval_jobs: list[tuple[str, float]] = [("A", 0.0)]
