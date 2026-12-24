@@ -22,6 +22,11 @@
   `--remove-label "..."`。
 - **关闭**：`gh issue close <number> -R 001eander/Inflation-Deflation --comment "..."`。
 
+## 外部写操作与 PR 续接
+
+- 关闭 issue、创建/编辑/合并 PR、推送分支属于外部写操作。`/implement-spec` 等流程开始前先向用户确认是否授权完成与关闭 tickets；获得明确授权后再执行 `gh issue close`。
+- 创建 PR 前先查看现有 open PR：`gh pr list -R 001eander/Inflation-Deflation --state open --json number,title,headRefName,baseRefName,isDraft`。若有同功能草稿 PR，继续向该 PR 的 head 分支提交并更新 body/ready 状态，不另开重复 PR；继续前用 `gh pr view <n> --json headRefName,baseRefName` 确认分支。
+
 ## PR 作为 triage 入口
 
 **PR 作为请求入口：否。**（若本仓库把外部 PR 当作 feature request，改为 `yes`；`/triage` 会读取该开关。）

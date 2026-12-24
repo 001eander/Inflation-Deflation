@@ -12,6 +12,12 @@
 
 单 context 布局：仓库根目录的 `GLOSSARY.md` 和 `docs/adr/`。详见 `docs/agents/domain.md`。
 
+### 测试与代码检查
+
+- 实现：`image_generation/`，统一入口 `uv run --no-sync python -m image_generation --help`。
+- 测试：`tests/image_generation/`。单文件：`uv run --no-sync python -B -m unittest tests.image_generation.<module> -v`；完整套件：`uv run --no-sync python -B -m unittest discover -s tests/image_generation -p 'test_*.py' -v`（预计超过计算约定阈值时提交 LSF）。
+- 静态检查：`uv run --no-sync ruff check image_generation tests`、`uv run --no-sync ruff format --check image_generation tests`；ruff 规则固定见 `pyproject.toml`，CI 定义见 `.github/workflows/ci.yml`。
+
 ## 输出与日志规范
 
 ### 目录布局
@@ -66,6 +72,14 @@ uv run python scripts/check_pilot.py --job-tag <job_tag>
 ```
 
 默认读取 `logs/jobs/` 和 `outputs/sphere_correlated/`。
+
+## 代码规范（审查重点）
+
+- 新模块保持单一职责；超过约 1,000 行先评估拆分。
+- 多个命令共用的逻辑提取到共享模块，不在多个 `commands/` 中复制同一 helper。
+- 仅测试使用的 fake/mock 提取器放在 `tests/`，生产包不暴露测试入口。
+- 修改产物 schema、协议或清单字段时，同步更新校验/审计入口与回归测试。
+- 新增实验入口、测试入口或结果报告时，在 `AGENTS.md` 或对应 docs 中补导航指针。
 
 ## Git 规范
 
